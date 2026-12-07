@@ -11,7 +11,7 @@ from osgeo import gdal, ogr, osr
 from qgis.PyQt import QtCore, QtGui, QtWidgets
 from qgis.analysis import QgsGridFileWriter, QgsInterpolator, QgsTinInterpolator
 from qgis.core import (
-    Qgis,
+    QgsApplication,
     QgsColorRampShader,
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
@@ -22,7 +22,6 @@ from qgis.core import (
     QgsGeometry,
     QgsLineSymbol,
     QgsMapLayerProxyModel,
-    QgsPalLayerSettings,
     QgsProject,
     QgsRasterBandStats,
     QgsRasterLayer,
@@ -30,16 +29,52 @@ from qgis.core import (
     QgsSingleBandPseudoColorRenderer,
     QgsSingleSymbolRenderer,
     QgsStyle,
-    QgsTextBufferSettings,
-    QgsTextFormat,
     QgsVectorLayer,
-    QgsVectorLayerSimpleLabeling,
 )
+from qgis.gui import QgsProjectionSelectionDialog
 
 from .utils import check_playwright_installed
-from .vworld_login import _get_download_directory, vworld_download_named_file
+from .vworld_login import vworld_download_named_file
 
 gdal.UseExceptions()
+
+DEFAULT_OUTPUT_FOLDER_NAME = "표고분석"
+
+
+def project_home_or_desktop():
+    home = QgsProject.instance().homePath()
+    if not home:
+        return os.path.join(os.path.expanduser("~"), "Desktop")
+    return os.path.normpath(home)
+
+
+def _project_location_signals():
+    project = QgsProject.instance()
+    return (project.fileNameChanged, project.homePathChanged)
+
+
+def connect_project_location_changed(slot):
+    for signal in _project_location_signals():
+        signal.connect(slot)
+
+
+def disconnect_project_location_changed(slot):
+    for signal in _project_location_signals():
+        try:
+            signal.disconnect(slot)
+        except TypeError:
+            pass
+
+
+def connect_home_path_placeholder(line_edit, make_text):
+    def update(*_args):
+        try:
+            line_edit.setPlaceholderText(make_text())
+        except RuntimeError:
+            disconnect_project_location_changed(update)
+
+    update()
+    connect_project_location_changed(update)
 
 
 PROVINCES = (
@@ -128,8 +163,6 @@ class ElevationAnalysisController(QtCore.QObject):
         super().__init__(dock_widget)
         self.iface = iface
         self.dock_widget = dock_widget
-        self._boundary_geometry_json = None
-        self._boundary_location_key = None
         self._setting_center_location = False
         self._bind_group()
 
@@ -140,6 +173,7 @@ class ElevationAnalysisController(QtCore.QObject):
         self.center_location_button = dock.btn_elevation_center_location
         self.current_crs_label = dock.label_elevation_current_crs
         self.output_crs_combo = dock.combo_elevation_output_crs
+        self.output_crs_button = dock.btn_elevation_select_crs
         self.clip_boundary_checkbox = dock.cb_elevation_clip_boundary
         self.pixel_size = dock.spin_elevation_pixel_size
         self.contour_interval = dock.spin_elevation_contour_interval
@@ -148,7 +182,13 @@ class ElevationAnalysisController(QtCore.QObject):
         self.run_button = dock.btn_elevation_analysis
         self.contour_layer_combo = dock.combo_elevation_contour_layer
         self.contour_field_combo = dock.combo_elevation_contour_field
+        self.elevation_checkbox = dock.cb_elevation_tin
         self.slope_checkbox = dock.cb_elevation_slope
+        self.slope_interval = dock.spin_elevation_slope_interval
+        self.elevation_checkbox.toggled.connect(self.contour_interval.setEnabled)
+        self.slope_checkbox.toggled.connect(self.slope_interval.setEnabled)
+        self.contour_interval.setEnabled(self.elevation_checkbox.isChecked())
+        self.slope_interval.setEnabled(self.slope_checkbox.isChecked())
 
         self.contour_layer_combo.setFilters(QgsMapLayerProxyModel.LineLayer)
         try:
@@ -164,28 +204,96 @@ class ElevationAnalysisController(QtCore.QObject):
         for display_name, file_token in PROVINCES:
             self.province_combo.addItem(display_name, file_token)
         self.output_crs_combo.clear()
-        self.output_crs_combo.addItem(
-            "GRS80 중부원점 (EPSG:5186)", "EPSG:5186"
-        )
-        self.output_crs_combo.addItem(
-            "Bessel 수정 중부원점 (EPSG:5174)", "EPSG:5174"
+        for short_text, full_text, authid in (
+            ("EPSG:5186 GRS80", "GRS80 중부원점 (EPSG:5186)", "EPSG:5186"),
+            ("EPSG:5174 Bessel", "Bessel 수정 중부원점 (EPSG:5174)", "EPSG:5174"),
+        ):
+            self.output_crs_combo.addItem(short_text, authid)
+            self.output_crs_combo.setItemData(
+                self.output_crs_combo.count() - 1, full_text, QtCore.Qt.ItemDataRole.ToolTipRole
+            )
+        self.current_crs_label.setFixedHeight(self.output_crs_combo.sizeHint().height())
+        self.current_crs_label.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Fixed
         )
         self.district_combo.lineEdit().setPlaceholderText("예: 안동시 / 청주시 흥덕구")
 
+        self.center_location_button.setIcon(
+            QgsApplication.getThemeIcon("/gpsicons/mActionRecenter.svg")
+        )
         self.center_location_button.clicked.connect(self.select_canvas_center_location)
+        self.output_crs_button.setIcon(
+            QgsApplication.getThemeIcon("mActionSetProjection.svg")
+        )
+        self.output_crs_button.clicked.connect(self._choose_output_crs)
         self.province_combo.currentIndexChanged.connect(self._populate_districts)
-        self.province_combo.currentIndexChanged.connect(self._clear_boundary_if_manual_change)
-        self.district_combo.currentTextChanged.connect(self._clear_boundary_if_manual_change)
         self._populate_districts()
 
-        project = QgsProject.instance()
-        project.crsChanged.connect(self._update_current_crs_label)
         self._update_current_crs_label()
+
+        self.output_dir_edit = dock.input_elevation_output_dir
+        self.output_dir_browse = dock.btn_elevation_output_browse
+        self.output_dir_browse.setIcon(QgsApplication.getThemeIcon("mActionFileOpen.svg"))
+        self.output_dir_browse.clicked.connect(self._choose_output_root)
+        connect_home_path_placeholder(
+            self.output_dir_edit,
+            lambda: os.path.join(project_home_or_desktop(), DEFAULT_OUTPUT_FOLDER_NAME),
+        )
 
         self.run_button.clicked.connect(self.run)
 
         self.dock_widget.elevation_status = self.status
         self.dock_widget.elevation_run_button = self.run_button
+
+    def _choose_output_crs(self):
+        current_crs = QgsCoordinateReferenceSystem(
+            self.output_crs_combo.currentData() or "EPSG:5186"
+        )
+        dialog = QgsProjectionSelectionDialog(self.dock_widget)
+        dialog.setWindowTitle("결과 좌표계 선택")
+        dialog.setCrs(current_crs)
+        if dialog.exec():
+            self._set_output_crs(dialog.crs())
+
+    def _set_output_crs(self, crs):
+        if not crs.isValid():
+            return
+
+        while self.output_crs_combo.count() > 2:
+            self.output_crs_combo.removeItem(2)
+
+        authid = crs.authid()
+        if not authid:
+            return
+        for index in range(self.output_crs_combo.count()):
+            if self.output_crs_combo.itemData(index) == authid:
+                self.output_crs_combo.setCurrentIndex(index)
+                return
+
+        description = crs.description()
+        display_text = f"{authid} {description}" if description else authid
+        self.output_crs_combo.addItem(display_text, authid)
+        self.output_crs_combo.setItemData(
+            2,
+            f"{description} ({authid})" if description else authid,
+            QtCore.Qt.ItemDataRole.ToolTipRole,
+        )
+        self.output_crs_combo.setCurrentIndex(2)
+
+    def _choose_output_root(self):
+        path = QtWidgets.QFileDialog.getExistingDirectory(
+            self.dock_widget, "표고·경사 결과 저장 폴더", self.output_dir_edit.text().strip()
+        )
+        if path:
+            self.output_dir_edit.setText(os.path.normpath(path))
+
+    def _output_directory(self, analysis_name):
+        root = self.output_dir_edit.text().strip()
+        if not root:
+            root = os.path.join(project_home_or_desktop(), DEFAULT_OUTPUT_FOLDER_NAME)
+        output_directory = os.path.join(root, analysis_name)
+        os.makedirs(output_directory, exist_ok=True)
+        return output_directory
 
     def _on_contour_layer_changed(self, layer):
         self.contour_field_combo.setLayer(layer)
@@ -205,6 +313,8 @@ class ElevationAnalysisController(QtCore.QObject):
                 "등고선 레이어 미선택: 시도·시군구의 VWorld 수치지형도를 내려받습니다."
             )
         self.status.setStyleSheet("color: rgb(85, 93, 109);")
+        if hasattr(self, "current_crs_label"):
+            self._update_current_crs_label()
 
     @staticmethod
     def _elevation_field_name_from_qgis(layer):
@@ -221,16 +331,25 @@ class ElevationAnalysisController(QtCore.QObject):
         return None
 
     def _update_current_crs_label(self, *_args):
-        current_crs = QgsProject.instance().crs()
+        layer = self.contour_layer_combo.currentLayer()
+        if layer is None:
+            self.current_crs_label.setText("미선택")
+            self.current_crs_label.setToolTip(
+                "등고선 레이어 미선택: VWorld 수치지형도를 내려받아 각 SHP(.prj) 좌표계를 씁니다."
+            )
+            return
+        current_crs = layer.crs()
         if not current_crs.isValid():
             self.current_crs_label.setText("미설정")
+            self.current_crs_label.setToolTip("등고선 레이어에 좌표계가 정해져 있지 않습니다.")
             return
         authid = current_crs.authid() or "사용자 정의 CRS"
         description = current_crs.description().strip()
-        text = authid
+        self.current_crs_label.setText(authid)
+        tooltip = f"'{layer.name()}' 좌표계: {authid}"
         if description and description.casefold() != authid.casefold():
-            text = f"{authid} · {description}"
-        self.current_crs_label.setText(text)
+            tooltip += f" · {description}"
+        self.current_crs_label.setToolTip(tooltip)
 
     def _populate_districts(self):
         province_token = self.province_combo.currentData()
@@ -242,11 +361,82 @@ class ElevationAnalysisController(QtCore.QObject):
             self.district_combo.setCurrentText(current_text)
         self.district_combo.blockSignals(False)
 
-    def _clear_boundary_if_manual_change(self, *_args):
-        if self._setting_center_location:
+    def _boundary_root(self):
+        root = self.output_dir_edit.text().strip()
+        return root or os.path.join(project_home_or_desktop(), DEFAULT_OUTPUT_FOLDER_NAME)
+
+    @staticmethod
+    def _boundary_codes(province_token, district_text):
+        from .continuous_theme_file import district_codes
+
+        if province_token == "세종":
+            return {"36110"}
+        sido_names = {name for name, token in PROVINCE_ALIASES.items() if token == province_token}
+        return district_codes(district_text, sido_names | {province_token}) if district_text else set()
+
+    def _prepare_boundary(self, province_token, district_text):
+        from .boundary_file import boundary_folder, boundary_geojson_4326, build_city_boundary, latest_boundary_zip
+        from .continuous_theme_file import run_without_freezing
+
+        codes = self._boundary_codes(province_token, district_text)
+        if not codes:
+            QtWidgets.QMessageBox.warning(
+                self.dock_widget,
+                "시군구 확인",
+                "시군 경계로 자르려면 시도·시군구를 골라 주세요. (위치 버튼으로 화면 중심을 고를 수도 있습니다)",
+            )
+            return None
+        root = self._boundary_root()
+        boundary_path = os.path.join(
+            boundary_folder(root), "시군구 경계", f"{province_token} {district_text or '세종시'} 경계.gpkg"
+        )
+        try:
+            if not os.path.isfile(boundary_path):
+                zip_path = latest_boundary_zip(root)
+                if zip_path is None:
+                    self._download_boundary(root)
+                    return None
+                self.status.setText(f"{district_text} 경계 만드는 중(법정구역정보)...")
+                self.status.setStyleSheet("color: rgb(85, 93, 109);")
+                run_without_freezing(build_city_boundary, zip_path, codes, boundary_path)
+            return boundary_geojson_4326(boundary_path)
+        except Exception as error:
+            self._show_failure(RuntimeError(f"시군구 경계를 만들지 못했습니다: {error}"))
+            return None
+
+    def _download_boundary(self, root):
+        from .boundary_file import boundary_job
+        from .continuous_theme_file import vworld_ready
+        from .vworld_login import vworld_download_matching_file
+
+        os.makedirs(root, exist_ok=True)
+        if not vworld_ready(self.iface, self.dock_widget, root):
             return
-        self._boundary_geometry_json = None
-        self._boundary_location_key = None
+        job = boundary_job(root)
+        self.run_button.setEnabled(False)
+        self.status.setText("시군구 경계 자료(법정구역정보, 전국 약 120MB) 받는 중...")
+        self.status.setStyleSheet("color: rgb(85, 93, 109);")
+        started = vworld_download_matching_file(
+            self.dock_widget,
+            job["dataset_id"],
+            job["regex"],
+            job["folder"],
+            save_name_builder=job["save_name_builder"],
+            result_callback=self._on_boundary_downloaded,
+            detail_url=job["detail_url"],
+            row_name=job["row_name"],
+        )
+        if not started:
+            self.run_button.setEnabled(True)
+
+    def _on_boundary_downloaded(self, result):
+        self.run_button.setEnabled(True)
+        if result.get("status") in ("downloaded", "skipped"):
+            QtCore.QTimer.singleShot(0, self.run)
+        else:
+            self._show_failure(RuntimeError(
+                f"시군구 경계(법정구역정보) 받기 실패: {result.get('error') or result.get('status')}"
+            ))
 
     @staticmethod
     def _request_vworld_json(url):
@@ -333,37 +523,6 @@ class ElevationAnalysisController(QtCore.QObject):
                     f"{district_name or address_text}"
                 )
 
-            boundary_geometry = None
-            for data_name in ("LT_C_ADSIGG_INFO", "LT_C_ADSIGG"):
-                boundary_params = {
-                    "service": "data",
-                    "request": "GetFeature",
-                    "format": "json",
-                    "size": "10",
-                    "data": data_name,
-                    "geomFilter": f"POINT({lon} {lat})",
-                    "crs": "EPSG:4326",
-                    "key": api_key,
-                    "domain": "localhost",
-                }
-                boundary_url = (
-                    "https://api.vworld.kr/req/data?"
-                    + urllib.parse.urlencode(boundary_params)
-                )
-                boundary_data = self._request_vworld_json(boundary_url)
-                boundary_response = boundary_data.get("response", {})
-                if boundary_response.get("status") != "OK":
-                    continue
-                features = (
-                    boundary_response.get("result", {})
-                    .get("featureCollection", {})
-                    .get("features", [])
-                )
-                if features and features[0].get("geometry"):
-                    boundary_geometry = features[0]["geometry"]
-                    break
-            if boundary_geometry is None:
-                raise RuntimeError("화면 중심의 VWorld 시군구 행정경계를 찾지 못했습니다.")
 
             province_index = self.province_combo.findData(province_token)
             if province_index < 0:
@@ -375,18 +534,12 @@ class ElevationAnalysisController(QtCore.QObject):
             finally:
                 self._setting_center_location = False
 
-            self._boundary_geometry_json = boundary_geometry
-            self._boundary_location_key = (province_token, district_name)
-            self.status.setText(
-                f"자동선택 완료: {province_name} {district_name} · 행정경계 준비됨"
-            )
+            self.status.setText(f"자동선택 완료: {province_name} {district_name}")
             self.status.setStyleSheet("color: rgb(22, 125, 72);")
             self.iface.messageBar().pushSuccess(
                 "K_Auto", f"화면 중심 위치: {province_name} {district_name}"
             )
         except Exception as error:
-            self._boundary_geometry_json = None
-            self._boundary_location_key = None
             self.status.setText(f"위치 자동선택 실패: {error}")
             self.status.setStyleSheet("color: rgb(180, 45, 45);")
             QtWidgets.QMessageBox.warning(
@@ -400,6 +553,15 @@ class ElevationAnalysisController(QtCore.QObject):
         district_text = self.district_combo.currentText().strip()
         contour_layer = self.contour_layer_combo.currentLayer()
         using_layer = contour_layer is not None
+        make_elevation = self.elevation_checkbox.isChecked()
+        make_slope = self.slope_checkbox.isChecked()
+        if not make_elevation and not make_slope:
+            QtWidgets.QMessageBox.warning(
+                self.dock_widget,
+                "분석 항목 확인",
+                "표고 또는 경사 중 하나 이상을 선택해 주세요.",
+            )
+            return
         if province_token == "세종" and not using_layer:
             district_text = "세종시"
             self.district_combo.setCurrentText(district_text)
@@ -415,39 +577,31 @@ class ElevationAnalysisController(QtCore.QObject):
                 return
 
         target_crs_authid = self.output_crs_combo.currentData() or "EPSG:5186"
-        make_slope = self.slope_checkbox.isChecked()
+        slope_interval = float(self.slope_interval.value())
         boundary_geometry_json = None
         if self.clip_boundary_checkbox.isChecked():
-            selected_key = (province_token, district_text)
-            if (
-                self._boundary_geometry_json is None
-                or self._boundary_location_key != selected_key
-            ):
-                QtWidgets.QMessageBox.warning(
-                    self.dock_widget,
-                    "시군구 경계 필요",
-                    "먼저 '화면 중심 자동선택' 버튼을 눌러 현재 시군구의 행정경계를 가져와 주세요.",
-                )
+            boundary_geometry_json = self._prepare_boundary(province_token, district_text)
+            if boundary_geometry_json is None:
                 return
-            boundary_geometry_json = self._boundary_geometry_json
 
         if using_layer:
             self._run_with_contour_layer(
                 contour_layer,
                 target_crs_authid,
                 boundary_geometry_json,
+                make_elevation,
                 make_slope,
+                slope_interval,
             )
             return
 
         filename = self._vworld_filename(province_token, district_text)
         analysis_name = os.path.splitext(filename)[0].replace("2MAP5000_SHP_", "")
-        output_directory = os.path.join(
-            _get_download_directory(),
-            "K_Auto_표고분석",
-            analysis_name,
-        )
-        os.makedirs(output_directory, exist_ok=True)
+        try:
+            output_directory = self._output_directory(analysis_name)
+        except OSError as error:
+            self._show_failure(RuntimeError(f"저장 폴더를 만들 수 없습니다: {error}"))
+            return
 
         self.run_button.setEnabled(False)
         self.progress.setValue(5)
@@ -466,7 +620,9 @@ class ElevationAnalysisController(QtCore.QObject):
                 float(self.contour_interval.value()),
                 target_crs_authid,
                 boundary_geometry_json,
+                make_elevation,
                 make_slope,
+                slope_interval,
             ),
         )
         if not started:
@@ -477,7 +633,9 @@ class ElevationAnalysisController(QtCore.QObject):
         contour_layer,
         target_crs_authid,
         boundary_geometry_json,
+        make_elevation,
         make_slope,
+        slope_interval=5.0,
     ):
         field_name = self.contour_field_combo.currentField()
         if not field_name:
@@ -497,12 +655,11 @@ class ElevationAnalysisController(QtCore.QObject):
 
         analysis_name = re.sub(r'[\\/:*?"<>|\s]+', "_", contour_layer.name()).strip("_")
         analysis_name = analysis_name or "등고선"
-        output_directory = os.path.join(
-            _get_download_directory(),
-            "K_Auto_표고분석",
-            analysis_name,
-        )
-        os.makedirs(output_directory, exist_ok=True)
+        try:
+            output_directory = self._output_directory(analysis_name)
+        except OSError as error:
+            self._show_failure(RuntimeError(f"저장 폴더를 만들 수 없습니다: {error}"))
+            return
         self.run_button.setEnabled(False)
         try:
             self._remove_result_group(analysis_name)
@@ -542,7 +699,9 @@ class ElevationAnalysisController(QtCore.QObject):
             float(self.pixel_size.value()),
             float(self.contour_interval.value()),
             target_crs_authid,
+            make_elevation,
             make_slope,
+            slope_interval,
         )
 
     @staticmethod
@@ -624,7 +783,9 @@ class ElevationAnalysisController(QtCore.QObject):
         interval,
         target_crs_authid,
         boundary_geometry_json,
+        make_elevation=True,
         make_slope=True,
+        slope_interval=5.0,
     ):
         try:
             self._set_status(20, "ZIP 안전 검사 및 압축 해제 중...")
@@ -673,7 +834,9 @@ class ElevationAnalysisController(QtCore.QObject):
             requested_pixel_size,
             interval,
             target_crs_authid,
+            make_elevation,
             make_slope,
+            slope_interval,
         )
 
     def _build_elevation_outputs(
@@ -685,9 +848,13 @@ class ElevationAnalysisController(QtCore.QObject):
         requested_pixel_size,
         interval,
         target_crs_authid,
+        make_elevation,
         make_slope,
+        slope_interval=5.0,
     ):
         try:
+            if not make_elevation and not make_slope:
+                raise RuntimeError("표고 또는 경사 중 하나 이상을 선택해 주세요.")
             contour_layer = QgsVectorLayer(source_gpkg, f"{analysis_name}_원본 등고선", "ogr")
             if not contour_layer.isValid():
                 raise RuntimeError("병합된 원본 등고선 레이어를 열지 못했습니다.")
@@ -742,58 +909,60 @@ class ElevationAnalysisController(QtCore.QObject):
                 except OSError:
                     pass
 
-            contour_50m_path = os.path.join(
-                output_directory, f"{analysis_name}_{interval:g}m등고선.gpkg"
-            )
-            self._set_status(78, f"{interval:g}m 간격 등고선 생성 중...")
-            self._create_contours(tin_path, contour_50m_path, interval)
-
+            slope_path = os.path.join(output_directory, f"{analysis_name}_경사도.tif")
             slope_layer = None
             if make_slope:
-                slope_path = os.path.join(output_directory, f"{analysis_name}_경사도.tif")
                 self._set_status(86, "TIN 표고로 경사도(°) 계산 중...")
                 self._create_slope(tin_path, slope_path)
                 slope_layer = QgsRasterLayer(slope_path, f"{analysis_name}_경사도(°)")
                 if not slope_layer.isValid():
                     raise RuntimeError("생성된 경사도 래스터를 열지 못했습니다.")
+            elif os.path.exists(slope_path):
+                try:
+                    os.remove(slope_path)
+                except OSError as error:
+                    raise RuntimeError("이전 경사도 결과 파일을 정리하지 못했습니다.") from error
 
-            tin_layer = QgsRasterLayer(tin_path, f"{analysis_name}_TIN 표고")
-            interval_layer = QgsVectorLayer(
-                contour_50m_path,
-                f"{analysis_name}_{interval:g}m 등고선",
-                "ogr",
-            )
-            if not tin_layer.isValid() or not interval_layer.isValid():
-                raise RuntimeError("생성된 TIN 또는 등고선 레이어를 열지 못했습니다.")
+            tin_layer = None
+            if make_elevation:
+                tin_layer = QgsRasterLayer(tin_path, f"{analysis_name}_TIN 표고")
+                if not tin_layer.isValid():
+                    raise RuntimeError("생성된 TIN 표고 레이어를 열지 못했습니다.")
+                self._style_tin(tin_layer, interval)
+            elif os.path.exists(tin_path):
+                try:
+                    os.remove(tin_path)
+                except OSError as error:
+                    raise RuntimeError("경사 계산용 TIN 파일을 정리하지 못했습니다.") from error
 
-            self._style_tin(tin_layer, interval)
-            self._style_contours(interval_layer)
             self._style_source_contours(contour_layer)
             if slope_layer is not None:
-                self._style_slope(slope_layer)
+                self._style_slope(slope_layer, slope_interval)
             if boundary_layer is not None:
                 self._style_boundary(boundary_layer)
             self._add_result_group(
                 analysis_name,
                 tin_layer,
                 contour_layer,
-                interval_layer,
                 boundary_layer,
                 slope_layer,
             )
 
             self.progress.setValue(100)
             boundary_text = " · 시군구 경계 적용" if boundary_layer is not None else ""
-            slope_text = " · 경사도" if slope_layer is not None else ""
+            result_texts = []
+            if tin_layer is not None:
+                result_texts.append(f"TIN 표고({interval:g}m 구간)")
+            if slope_layer is not None:
+                result_texts.append(f"경사도({slope_interval:g}° 구간)")
             self.status.setText(
-                f"완료: {target_crs_authid} · TIN 표고와 {interval:g}m 등고선"
-                f"{slope_text}{boundary_text}"
+                f"완료: {target_crs_authid} · {' · '.join(result_texts)}{boundary_text}"
             )
             self.status.setStyleSheet("color: rgb(22, 125, 72);")
             if self.iface is not None:
                 self.iface.mapCanvas().refresh()
                 self.iface.messageBar().pushSuccess(
-                    "K_Auto", f"{analysis_name} 표고·경사 분석을 완료했습니다."
+                    "K_Auto", f"{analysis_name} {'·'.join(result_texts)} 분석을 완료했습니다."
                 )
         except Exception as error:
             self._show_failure(error)
@@ -904,12 +1073,16 @@ class ElevationAnalysisController(QtCore.QObject):
 
     @staticmethod
     def _spatial_reference(authid):
-        try:
-            epsg = int(str(authid).split(":")[-1])
-        except (TypeError, ValueError) as error:
-            raise RuntimeError(f"지원하지 않는 좌표계입니다: {authid}") from error
+        qgis_crs = QgsCoordinateReferenceSystem(str(authid))
+        if not qgis_crs.isValid():
+            raise RuntimeError(f"지원하지 않는 좌표계입니다: {authid}")
         spatial_reference = osr.SpatialReference()
-        if spatial_reference.ImportFromEPSG(epsg) != 0:
+        authority, separator, code = str(authid).partition(":")
+        if authority.upper() == "EPSG" and separator and code.isdigit():
+            import_result = spatial_reference.ImportFromEPSG(int(code))
+        else:
+            import_result = spatial_reference.ImportFromWkt(qgis_crs.toWkt())
+        if import_result != 0:
             raise RuntimeError(f"좌표계를 불러오지 못했습니다: {authid}")
         if hasattr(spatial_reference, "SetAxisMappingStrategy"):
             spatial_reference.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
@@ -1086,41 +1259,6 @@ class ElevationAnalysisController(QtCore.QObject):
             raise RuntimeError("TIN 래스터를 시군구 경계로 자르지 못했습니다.")
         result = None
 
-    @staticmethod
-    def _create_contours(raster_path, output_path, interval):
-        if os.path.exists(output_path):
-            ogr.GetDriverByName("GPKG").DeleteDataSource(output_path)
-        raster = gdal.Open(raster_path)
-        if raster is None:
-            raise RuntimeError("TIN 래스터를 GDAL로 열지 못했습니다.")
-        band = raster.GetRasterBand(1)
-        output = ogr.GetDriverByName("GPKG").CreateDataSource(output_path)
-        spatial_reference = osr.SpatialReference()
-        if raster.GetProjection():
-            spatial_reference.ImportFromWkt(raster.GetProjection())
-        contour_layer = output.CreateLayer(
-            "contours_50m",
-            srs=spatial_reference,
-            geom_type=ogr.wkbLineString,
-        )
-        contour_layer.CreateField(ogr.FieldDefn("ELEV", ogr.OFTReal))
-        elevation_field_index = contour_layer.GetLayerDefn().GetFieldIndex("ELEV")
-        nodata = band.GetNoDataValue()
-        result = gdal.ContourGenerate(
-            band,
-            float(interval),
-            0.0,
-            [],
-            1 if nodata is not None else 0,
-            float(nodata or 0.0),
-            contour_layer,
-            -1,
-            elevation_field_index,
-        )
-        output = None
-        raster = None
-        if result != 0:
-            raise RuntimeError(f"{interval:g}m 등고선 생성에 실패했습니다.")
 
     @staticmethod
     def _create_slope(dem_path, output_path):
@@ -1145,30 +1283,53 @@ class ElevationAnalysisController(QtCore.QObject):
             raise RuntimeError("경사도 래스터 생성에 실패했습니다.")
         result = None
 
-    SLOPE_CLASSES = (
-        (5.0, "#1A9641", "0–5°"),
-        (10.0, "#A6D96A", "5–10°"),
-        (15.0, "#FFFFBF", "10–15°"),
-        (20.0, "#FDAE61", "15–20°"),
-        (25.0, "#F46D43", "20–25°"),
-        (30.0, "#D7191C", "25–30°"),
-        (90.0, "#7B0C0C", "30° 이상"),
-    )
+    SLOPE_COLOR_STOPS = ("#1A9641", "#A6D96A", "#FFFFBF", "#FDAE61", "#F46D43", "#D7191C")
+    SLOPE_STEEP_COLOR = "#7B0C0C"
+    SLOPE_CLASS_LIMIT = 30.0
 
     @staticmethod
-    def _style_slope(layer):
+    def _slope_classes(interval):
+        controller = ElevationAnalysisController
+        interval = max(float(interval), 0.1)
+        count = max(1, math.ceil(controller.SLOPE_CLASS_LIMIT / interval - 1e-9))
+        stops = [QtGui.QColor(color) for color in controller.SLOPE_COLOR_STOPS]
+        classes = []
+        for index in range(count):
+            lower = index * interval
+            upper = lower + interval
+            position = index / max(count - 1, 1) * (len(stops) - 1)
+            left = int(math.floor(position))
+            right = min(left + 1, len(stops) - 1)
+            ratio = position - left
+            color = QtGui.QColor(
+                round(stops[left].red() + (stops[right].red() - stops[left].red()) * ratio),
+                round(stops[left].green() + (stops[right].green() - stops[left].green()) * ratio),
+                round(stops[left].blue() + (stops[right].blue() - stops[left].blue()) * ratio),
+            )
+            classes.append((upper, color, f"{lower:g}–{upper:g}°"))
+        classes.append((90.0, QtGui.QColor(controller.SLOPE_STEEP_COLOR), f"{count * interval:g}° 이상"))
+        return classes
+
+    @staticmethod
+    def _style_slope(layer, interval=5.0):
         items = [
-            QgsColorRampShader.ColorRampItem(upper, QtGui.QColor(color), label)
-            for upper, color, label in ElevationAnalysisController.SLOPE_CLASSES
+            QgsColorRampShader.ColorRampItem(upper, color, label)
+            for upper, color, label in ElevationAnalysisController._slope_classes(interval)
         ]
         color_shader = QgsColorRampShader()
         color_shader.setColorRampType(QgsColorRampShader.Discrete)
         color_shader.setColorRampItemList(items)
+        color_shader.setMinimumValue(0.0)
+        color_shader.setMaximumValue(90.0)
+        color_shader.setClassificationMode(QgsColorRampShader.Continuous)
         raster_shader = QgsRasterShader()
+        raster_shader.setMinimumValue(0.0)
+        raster_shader.setMaximumValue(90.0)
         raster_shader.setRasterShaderFunction(color_shader)
-        layer.setRenderer(
-            QgsSingleBandPseudoColorRenderer(layer.dataProvider(), 1, raster_shader)
-        )
+        renderer = QgsSingleBandPseudoColorRenderer(layer.dataProvider(), 1, raster_shader)
+        renderer.setClassificationMin(0.0)
+        renderer.setClassificationMax(90.0)
+        layer.setRenderer(renderer)
         layer.triggerRepaint()
 
     @staticmethod
@@ -1206,11 +1367,18 @@ class ElevationAnalysisController(QtCore.QObject):
         color_shader = QgsColorRampShader()
         color_shader.setColorRampType(QgsColorRampShader.Discrete)
         color_shader.setColorRampItemList(items)
+        color_shader.setMinimumValue(lower)
+        color_shader.setMaximumValue(upper)
+        color_shader.setClassificationMode(QgsColorRampShader.EqualInterval)
+        color_shader.setSourceColorRamp(color_ramp.clone())
         raster_shader = QgsRasterShader()
+        raster_shader.setMinimumValue(lower)
+        raster_shader.setMaximumValue(upper)
         raster_shader.setRasterShaderFunction(color_shader)
-        layer.setRenderer(
-            QgsSingleBandPseudoColorRenderer(provider, 1, raster_shader)
-        )
+        renderer = QgsSingleBandPseudoColorRenderer(provider, 1, raster_shader)
+        renderer.setClassificationMin(lower)
+        renderer.setClassificationMax(upper)
+        layer.setRenderer(renderer)
         layer.triggerRepaint()
 
     @staticmethod
@@ -1219,31 +1387,6 @@ class ElevationAnalysisController(QtCore.QObject):
             {"color": "120,120,120,130", "width": "0.18"}
         )
         layer.setRenderer(QgsSingleSymbolRenderer(symbol))
-        layer.triggerRepaint()
-
-    @staticmethod
-    def _style_contours(layer):
-        symbol = QgsLineSymbol.createSimple(
-            {"color": "70,45,25,255", "width": "0.45"}
-        )
-        layer.setRenderer(QgsSingleSymbolRenderer(symbol))
-
-        settings = QgsPalLayerSettings()
-        settings.enabled = True
-        settings.fieldName = "ELEV"
-        settings.placement = Qgis.LabelPlacement.Curved
-        text_format = QgsTextFormat()
-        text_format.setFont(QtGui.QFont("굴림"))
-        text_format.setSize(8)
-        text_format.setColor(QtGui.QColor(70, 45, 25))
-        buffer = QgsTextBufferSettings()
-        buffer.setEnabled(True)
-        buffer.setSize(0.8)
-        buffer.setColor(QtGui.QColor("white"))
-        text_format.setBuffer(buffer)
-        settings.setFormat(text_format)
-        layer.setLabeling(QgsVectorLayerSimpleLabeling(settings))
-        layer.setLabelsEnabled(True)
         layer.triggerRepaint()
 
     @staticmethod
@@ -1279,7 +1422,6 @@ class ElevationAnalysisController(QtCore.QObject):
         analysis_name,
         tin_layer,
         source_layer,
-        interval_layer,
         boundary_layer=None,
         slope_layer=None,
     ):
@@ -1289,19 +1431,17 @@ class ElevationAnalysisController(QtCore.QObject):
         ElevationAnalysisController._remove_result_group(analysis_name)
         group = root.insertGroup(0, group_name)
 
-        result_layers = [interval_layer, source_layer]
+        result_layers = [source_layer]
         if slope_layer is not None:
             result_layers.append(slope_layer)
-        result_layers.append(tin_layer)
+        if tin_layer is not None:
+            result_layers.append(tin_layer)
         if boundary_layer is not None:
             result_layers.insert(0, boundary_layer)
         for layer in result_layers:
             project.addMapLayer(layer, False)
             group.addLayer(layer)
-        source_node = group.findLayer(source_layer.id())
-        if source_node is not None:
-            source_node.setItemVisibilityChecked(False)
-        if slope_layer is not None:
+        if slope_layer is not None and tin_layer is not None:
             tin_node = group.findLayer(tin_layer.id())
             if tin_node is not None:
                 tin_node.setItemVisibilityChecked(False)

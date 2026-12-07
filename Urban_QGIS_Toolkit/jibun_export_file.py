@@ -25,15 +25,21 @@ from qgis.core import (
     QgsWkbTypes,
 )
 
-from .elevation_analysis_file import setup_elevation_analysis
+from .elevation_analysis_file import (
+    connect_home_path_placeholder,
+    project_home_or_desktop,
+    setup_elevation_analysis,
+)
+from . import continuous_theme_file as theme_module
 from .jibun_export_algorithm import JibunLabelDxfAlgorithm
 from .Kras_api_file import show_map_Vworld_2Dapi
+from .wheel_guard import block_wheel
 from .owner_classification_file import (
     aggregate_possession_records,
-    build_pnu_queries,
     classify_owner_value,
     fetch_possession_records,
     normalize_pnu,
+    plan_pnu_queries,
 )
 
 
@@ -147,6 +153,7 @@ class JibunExportTabController(QtCore.QObject):
         self.layer_combo = dock.combo_jibun_layer
         self.detect_layer_button = dock.btn_jibun_detect_layer
         self.jibun_tool_tabs = dock.tabs_jibun_tools
+        self._tab_wheel_guard = block_wheel(self, [self.jibun_tool_tabs.tabBar()])
 
         self.field_combo = dock.combo_jibun_field
         self.dxf_path = dock.input_jibun_dxf_path
@@ -176,6 +183,13 @@ class JibunExportTabController(QtCore.QObject):
         self.owner_source_label = dock.label_owner_source
         self.owner_style_button = dock.btn_owner_categorize
 
+        self.download_province_combo = dock.combo_jibun_province
+        self.download_district_combo = dock.combo_jibun_district
+        self.download_crs_combo = dock.combo_jibun_crs
+        self.download_root_edit = dock.input_jibun_download_root
+        self.download_root_browse = dock.btn_jibun_download_root_browse
+        self.download_button = dock.btn_jibun_download_cadastral
+
         self.progress = dock.progress_jibun_export
         self.status = dock.label_jibun_status
 
@@ -190,7 +204,7 @@ class JibunExportTabController(QtCore.QObject):
             combo.setAllowEmptyFieldName(True)
 
         folder_icon = QgsApplication.getThemeIcon("mActionFileOpen.svg")
-        for browse_button in (self.dxf_browse, self.point_browse):
+        for browse_button in (self.dxf_browse, self.point_browse, self.download_root_browse):
             browse_button.setIcon(folder_icon)
 
         self.field_detect_buttons = {
@@ -201,15 +215,46 @@ class JibunExportTabController(QtCore.QObject):
         }
         refresh_icon = QgsApplication.getThemeIcon("mActionRefresh.svg")
         self.detect_layer_button.setIcon(refresh_icon)
+        self.load_cadastral_button.setText("API")
+        self.load_cadastral_button.setFixedWidth(34)
+        self.load_cadastral_button.setFixedHeight(self.detect_layer_button.sizeHint().height())
+        self.load_cadastral_button.setStyleSheet(
+            "QPushButton { font-weight: 700; font-size: 8pt; color: rgb(42, 120, 214); padding: 0px;"
+            " background-color: rgb(253, 253, 253); border: 1px solid rgb(173, 173, 173); border-radius: 2px; }"
+            "QPushButton:hover { background-color: rgb(229, 241, 251); border-color: rgb(0, 120, 215); }"
+            "QPushButton:pressed { background-color: rgb(204, 228, 247); }"
+            "QPushButton:disabled { color: rgb(160, 160, 160); }"
+        )
         for detect_button in self.field_detect_buttons.values():
             detect_button.setIcon(refresh_icon)
+
+        self.download_province_combo.clear()
+        for province in theme_module.PROVINCES:
+            self.download_province_combo.addItem(province[0], province)
+        self.download_province_combo.setCurrentIndex(
+            max(0, self.download_province_combo.findText("경기도"))
+        )
+        self.download_crs_combo.clear()
+        for code, full_name in (
+            ("5174", "Bessel 중부원점 (EPSG:5174)"),
+            ("5186", "GRS80 중부원점 (EPSG:5186)"),
+        ):
+            self.download_crs_combo.addItem(code, code)
+            self.download_crs_combo.setItemData(
+                self.download_crs_combo.count() - 1, full_name, QtCore.Qt.ItemDataRole.ToolTipRole
+            )
+        self._populate_download_districts()
+        connect_home_path_placeholder(self.download_root_edit, project_home_or_desktop)
 
         self.advanced_widget.setVisible(False)
 
         self.elevation_controller = setup_elevation_analysis(self.iface, dock)
 
     def _connect_signals(self):
-        self.load_cadastral_button.clicked.connect(self.load_vworld_cadastral)
+        self.load_cadastral_button.clicked.connect(self._ask_load_vworld_cadastral)
+        self.download_province_combo.currentIndexChanged.connect(self._populate_download_districts)
+        self.download_button.clicked.connect(self.download_cadastral_shp)
+        self.download_root_browse.clicked.connect(self._choose_download_root)
         self.detect_layer_button.clicked.connect(self.detect_cadastral_layer)
         for role, detect_button in self.field_detect_buttons.items():
             detect_button.clicked.connect(
@@ -234,6 +279,18 @@ class JibunExportTabController(QtCore.QObject):
 
     CADASTRAL_2D_NAME = "연속지적도"
     CADASTRAL_GROUP_NAME = "토지이용"
+
+    def _ask_load_vworld_cadastral(self):
+        answer = QtWidgets.QMessageBox.question(
+            self.dock_widget,
+            "연속지적도 불러오기",
+            "현재화면의 지적도를 Vworld api로 불러오시겠습니까?",
+            QtWidgets.QMessageBox.StandardButton.Yes
+            | QtWidgets.QMessageBox.StandardButton.No,
+            QtWidgets.QMessageBox.StandardButton.Yes,
+        )
+        if answer == QtWidgets.QMessageBox.StandardButton.Yes:
+            self.load_vworld_cadastral()
 
     def load_vworld_cadastral(self):
         self.load_cadastral_button.setEnabled(False)
@@ -271,6 +328,130 @@ class JibunExportTabController(QtCore.QObject):
             f"연속지적도 {layer.featureCount():,}필지를 불러와 지적도 레이어로 선택했습니다."
         )
         return layer
+
+    def _populate_download_districts(self, *_args):
+        province = self.download_province_combo.currentData()
+        current = self.download_district_combo.currentText()
+        self.download_district_combo.blockSignals(True)
+        self.download_district_combo.clear()
+        if province:
+            self.download_district_combo.addItems(theme_module.cadastral_district_names(province[4]))
+        index = self.download_district_combo.findText(current)
+        self.download_district_combo.setCurrentIndex(max(index, 0))
+        self.download_district_combo.blockSignals(False)
+
+    def _download_root(self):
+        return self.download_root_edit.text().strip() or project_home_or_desktop()
+
+    def _choose_download_root(self):
+        path = QtWidgets.QFileDialog.getExistingDirectory(
+            self.dock_widget, "연속지적도 저장 폴더", self._download_root()
+        )
+        if path:
+            self.download_root_edit.setText(os.path.normpath(path))
+
+    def cadastral_download_job(self, create=False):
+        province = self.download_province_combo.currentData()
+        district = self.download_district_combo.currentText().strip()
+        crs = self.download_crs_combo.currentData() or "5174"
+        if not province or not district:
+            return None
+        _display, folder_names, _theme_tokens, cadastral_tokens, _key = province
+        folder = theme_module.resolve_province_folder(
+            self._download_root(), folder_names, create=create,
+            suffix=theme_module.CADASTRAL_FOLDER_SUFFIX,
+        )
+        regex = theme_module.cadastral_filename_regex(crs, cadastral_tokens, district)
+        return {
+            "district": district,
+            "dataset_id": theme_module.CADASTRAL_DATASETS[crs],
+            "regex": regex,
+            "folder": folder,
+        }
+
+    def _set_download_busy(self, busy):
+        for widget in (
+            self.download_province_combo, self.download_district_combo,
+            self.download_crs_combo, self.download_root_edit, self.download_root_browse,
+            self.download_button,
+        ):
+            widget.setEnabled(not busy)
+
+    def download_cadastral_shp(self):
+        if not theme_module.vworld_ready(self.iface, self.dock_widget, self._download_root()):
+            return
+        job = self.cadastral_download_job(create=True)
+        if job is None:
+            self._warn("시군구를 골라 주세요.")
+            return
+        self._set_download_busy(True)
+        self.progress.setValue(0)
+        self.status.setStyleSheet("color: rgb(85, 93, 109);")
+        self.status.setText(f"연속지적도 {job['district']} 받는 중...")
+        theme_module.vworld_download_matching_file(
+            self.dock_widget,
+            job["dataset_id"],
+            job["regex"],
+            job["folder"],
+            save_name_builder=lambda filename, base_date: theme_module.labeled_filename(
+                filename, base_date, "연속지적도"
+            ),
+            result_callback=lambda result: self._on_cadastral_downloaded(result, job),
+        )
+
+    def _on_cadastral_downloaded(self, result, job):
+        try:
+            status = result.get("status")
+            if status == "not_found":
+                self._warn(f"VWorld에 '{job['district']}' 연속지적도 파일이 없습니다.")
+                return None
+            if status not in ("downloaded", "skipped"):
+                self._show_error(f"연속지적도를 받지 못했습니다: {result.get('error', status)}")
+                return None
+            self.status.setText(f"연속지적도 {job['district']} 압축 푸는 중...")
+            shp_paths = theme_module.run_without_freezing(
+                theme_module.prepare_shapefiles, result["path"]
+            )
+            layer = self._add_cadastral_shapefiles(shp_paths, job)
+            if layer is None:
+                self._show_error(f"받은 파일에서 지적도 SHP를 열지 못했습니다: {result['path']}")
+                return None
+            self.layer_combo.setLayer(layer)
+            self.progress.setValue(100)
+            note = "새로 받음" if status == "downloaded" else "이미 최신이라 폴더 파일 사용"
+            self.status.setStyleSheet("color: rgb(22, 125, 72);")
+            self.status.setText(
+                f"연속지적도 {job['district']} {layer.featureCount():,}필지 ({note}) · 지적도 레이어로 선택했습니다."
+            )
+            return layer
+        except Exception as error:
+            self._show_error(f"연속지적도를 불러오지 못했습니다: {error}")
+            return None
+        finally:
+            self._set_download_busy(False)
+
+    def _add_cadastral_shapefiles(self, shp_paths, job):
+        project = QgsProject.instance()
+        group_name = os.path.basename(job["folder"])
+        group = None
+        opened = {
+            os.path.normcase(os.path.abspath(layer.source().split("|")[0])): layer
+            for layer in project.mapLayers().values()
+        }
+        first = None
+        for shp_path in shp_paths:
+            layer = opened.get(os.path.normcase(os.path.abspath(shp_path)))
+            if layer is None:
+                layer = QgsVectorLayer(shp_path, os.path.splitext(os.path.basename(shp_path))[0], "ogr")
+                if not layer.isValid():
+                    continue
+                if group is None:
+                    root = project.layerTreeRoot()
+                    group = root.findGroup(group_name) or root.insertGroup(0, group_name)
+                project.addMapLayer(layer, False)
+                group.addLayer(layer)
+            first = first or layer
+        return first
 
     FIELD_SAMPLE_SIZE = 100
     JIBUN_VALUE_PATTERN = re.compile(r"^(산\s*)?\d+(-\d+)?\s*[가-힣]$")
@@ -467,7 +648,7 @@ class JibunExportTabController(QtCore.QObject):
             self.jimok_source_label.setText(f"사용 필드: {jimok_field}")
         elif jibun_field:
             self.jimok_source_label.setText(
-                f"지목 필드 없음 · 사용 기준: {jibun_field}의 오른쪽 한 글자"
+                f"{self._missing_text('지목 필드 없음')} · {jibun_field} 한글자 자동추출"
             )
         else:
             self.jimok_source_label.setText("지목 필드 또는 지번 필드를 선택하세요.")
@@ -480,10 +661,16 @@ class JibunExportTabController(QtCore.QObject):
             )
         elif pnu_field:
             self.owner_source_label.setText(
-                f"소유자 필드 없음 · {pnu_field}로 VWorld API 조회"
+                f"{self._missing_text('소유자 필드 없음')} · {pnu_field}로 VWorld API 조회"
             )
         else:
             self.owner_source_label.setText("소유자 필드 또는 PNU 필드를 선택하세요.")
+
+    MISSING_COLOR = "rgb(204, 72, 72)"
+
+    @classmethod
+    def _missing_text(cls, text):
+        return f'<span style="color: {cls.MISSING_COLOR};">{text}</span>'
 
     @staticmethod
     def _find_field_name(layer, preferred_names):
@@ -668,6 +855,22 @@ class JibunExportTabController(QtCore.QObject):
             )
             return None
 
+        fallback_note = ""
+        if not derived_from_jibun:
+            if self._looks_like_jibun_field(layer, source_field):
+                derived_from_jibun = True
+                fallback_note = f"지목 칸에 지번 필드({source_field})를 골라 끝 글자로 분류"
+            else:
+                fill_ratio = self._jimok_fill_ratio(layer, source_field)
+                jibun_field = self._jibun_field_for_fallback(layer, exclude=source_field)
+                if fill_ratio < self.JIMOK_MIN_FILL_RATIO and jibun_field:
+                    fallback_note = (
+                        f"'{source_field}' 지목 값이 {fill_ratio:.0%}만 채워져 있어 "
+                        f"지번 필드({jibun_field})에서 다시 따옴"
+                    )
+                    source_field = jibun_field
+                    derived_from_jibun = True
+
         written_from_jibun = False
         unknown_count = 0
         if derived_from_jibun:
@@ -764,6 +967,8 @@ class JibunExportTabController(QtCore.QObject):
             source_description = f"{source_field} 양쪽 공백 제거 후 오른쪽 한 글자"
         else:
             source_description = f"{source_field} 양쪽 공백 제거"
+        if fallback_note:
+            source_description = f"{fallback_note} · {source_description}"
 
         if self.iface is not None:
             self.iface.layerTreeView().refreshLayerSymbology(layer.id())
@@ -782,6 +987,45 @@ class JibunExportTabController(QtCore.QObject):
             f"{len(non_empty_values)}종"
         )
         return renderer
+
+    JIMOK_MIN_FILL_RATIO = 0.5
+
+    def _looks_like_jibun_field(self, layer, field_name):
+        if field_name.casefold() in {name.casefold() for name in self.JIBUN_FIELD_CANDIDATES}:
+            return True
+        if field_name == self.field_combo.currentField():
+            return True
+        samples = self._sample_field_values(layer, set())
+        is_numeric, values = samples.get(field_name, (True, []))
+        if is_numeric or not values:
+            return False
+        matched = sum(1 for value in values if self._value_fits_role("jibun", value))
+        return matched / len(values) >= 0.7
+
+    def _jimok_fill_ratio(self, layer, field_name):
+        total = matched = 0
+        request = QgsFeatureRequest()
+        request.setSubsetOfAttributes([layer.fields().indexFromName(field_name)])
+        for feature in layer.getFeatures(request):
+            total += 1
+            raw_value = feature[field_name]
+            text = "" if raw_value is None else str(raw_value).strip()
+            if self._value_fits_role("jimok", text):
+                matched += 1
+        return matched / total if total else 1.0
+
+    def _jibun_field_for_fallback(self, layer, exclude=None):
+        candidates = (
+            self.field_combo.currentField() or None,
+            self._find_field_name(layer, self.JIBUN_FIELD_CANDIDATES),
+        )
+        for name in candidates:
+            if name and name != exclude and layer.fields().indexFromName(name) >= 0:
+                return name
+        exclude_names = {exclude} if exclude else set()
+        return self._best_field_by_values(
+            "jibun", self._sample_field_values(layer, exclude_names), exclude_names
+        )
 
     def _write_jimok_name_field(self, layer, jibun_field):
         field_name = self.JIMOK_NAME_FIELD
@@ -872,7 +1116,6 @@ class JibunExportTabController(QtCore.QObject):
             self._warn(f"'{pnu_field}' 필드에서 유효한 19자리 PNU를 찾지 못했습니다.")
             return None
 
-        pnu_queries = build_pnu_queries(target_pnus)
         self.owner_style_button.setEnabled(False)
         self.progress.setValue(0)
         self.status.setStyleSheet("color: rgb(85, 93, 109);")
@@ -892,7 +1135,15 @@ class JibunExportTabController(QtCore.QObject):
             )
             QtWidgets.QApplication.processEvents()
 
+        def update_plan_progress(group_index, group_total):
+            self.progress.setValue(1)
+            self.status.setText(f"조회 방식 고르는 중... {group_index}/{group_total}묶음")
+            QtWidgets.QApplication.processEvents()
+
         try:
+            pnu_queries = plan_pnu_queries(
+                api_key, target_pnus, progress_callback=update_plan_progress
+            )
             records = fetch_possession_records(
                 api_key,
                 pnu_queries,

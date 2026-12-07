@@ -52,6 +52,11 @@ from .update_check import check_for_update
 from .tree_search_filter import RecursiveFilterProxyModel
 from .jibun_export_file import setup_spatial_tools_tab
 from .continuous_theme_file import setup_continuous_theme_tab
+from .farm_forest_file import setup_farm_forest_tab
+from .ecology_file import setup_ecology_tab
+from .wheel_guard import block_combo_wheel
+from .main_tab_buttons import setup_main_tab_buttons
+from .vworld_favorites import VWorldFavorites
 
 
 cmd_folder = os.path.split(inspect.getfile(inspect.currentframe()))[0]
@@ -77,6 +82,8 @@ def run_installer_background(qgis_path, qgis_version, commands, startupinfo):
     except Exception as e:
         print(f"\n[ERROR] 백그라운드 감시 중 예외 발생: {e}")
 
+DOCK_OPEN_WIDTH = 330
+
 class GuiDockWidget(QDockWidget):
     closingPlugin = pyqtSignal()
 
@@ -86,11 +93,15 @@ class GuiDockWidget(QDockWidget):
 
         ui_file_path = os.path.join(cmd_folder, 'khgv3.ui')
         uic.loadUi(ui_file_path, self)
+        setup_main_tab_buttons(self)
 
         self.spatial_tools_controller = setup_spatial_tools_tab(
             self.iface, self, cmd_folder
         )
         self.continuous_theme_controller = setup_continuous_theme_tab(self.iface, self)
+        self.farm_forest_controller = setup_farm_forest_tab(self.iface, self)
+        self.ecology_controller = setup_ecology_tab(self.iface, self)
+        self.combo_wheel_guard = block_combo_wheel(self)
 
         self.vworld_browser = None
         self.vworld_login_browser = None
@@ -205,6 +216,12 @@ class GuiDockWidget(QDockWidget):
             )
             status_label.setFont(status_font)
             status_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.Vworld_status.setMinimumWidth(0)
+        self.Vworld_status.setMaximumWidth(16777215)
+        self.Vworld_status.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Ignored,
+            QtWidgets.QSizePolicy.Policy.Fixed
+        )
 
         pin_icon_path = os.path.join(cmd_folder, 'icons', 'pin.svg')
 
@@ -279,12 +296,14 @@ class GuiDockWidget(QDockWidget):
         self.treeView.setModel(self.tree_filter_model)
         self.treeView.setHeaderHidden(True)
         self.setup_tree_data()
+        self.tree_favorites = VWorldFavorites(self)
         self._tree_expanded = False
         self.input_tree_search.setClearButtonEnabled(True)
         self.input_tree_search.textChanged.connect(self._on_tree_search_changed)
         self.btn_tree_toggle_all.clicked.connect(self._on_tree_toggle_all_clicked)
         self.treeView.expanded.connect(self._on_tree_item_expanded)
         self.treeView.collapseAll()
+        self.tree_favorites.expand()
 
     def eventFilter(self, watched, event):
             checkbox = getattr(self, "_checkbox_label_targets", {}).get(watched)
@@ -341,6 +360,7 @@ class GuiDockWidget(QDockWidget):
             self.btn_tree_toggle_all.setText("접기")
         else:
             self.treeView.collapseAll()
+            self.tree_favorites.expand()
             self.btn_tree_toggle_all.setText("펼치기")
 
     def _on_tree_item_expanded(self, index):
@@ -360,11 +380,15 @@ class GuiDockWidget(QDockWidget):
             self.treeView.expandAll()
         else:
             self.treeView.collapseAll()
+            self.tree_favorites.expand()
 
 
     def on_tree_item_clicked(self, index):
         source_index = self.tree_filter_model.mapToSource(index)
         item = self.model.itemFromIndex(source_index)
+        item = self.tree_favorites.original_item(item)
+        if item is None:
+            return
         root = QgsProject.instance().layerTreeRoot()
 
         if item.parent() is None:
@@ -500,6 +524,8 @@ class GuiDockWidget(QDockWidget):
                 settings.remove("khg_plugin/vworld_password")
                 self.input_pw.setText("")
 
+        self._width_restored = False
+
         self.closingPlugin.emit()
         self.setMinimumSize(300, 0)
         event.accept()
@@ -521,12 +547,20 @@ class GuiDockWidget(QDockWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        self.setMinimumSize(380, 0)
         self._position_progress_percent()
+        if getattr(self, "_width_restored", False):
+            return
+        self._width_restored = True
+        self.setMinimumSize(DOCK_OPEN_WIDTH, 0)
+        self.setMaximumWidth(DOCK_OPEN_WIDTH)
         self._minsize_release_timer = QTimer(self)
         self._minsize_release_timer.setSingleShot(True)
-        self._minsize_release_timer.timeout.connect(lambda: self.setMinimumSize(0, 0))
+        self._minsize_release_timer.timeout.connect(self._release_width_lock)
         self._minsize_release_timer.start(2000)
+
+    def _release_width_lock(self):
+        self.setMinimumSize(0, 0)
+        self.setMaximumWidth(16777215)
 
     def _append_log_line(self, text):
         scrollbar = self.log.verticalScrollBar()
@@ -579,6 +613,14 @@ class kAutoLoaderPlugin:
         self.update_reply = check_for_update(self.iface, cmd_folder)
 
     def run(self):
+        if self.pluginIsActive and self.dockwidget is not None:
+            if self.dockwidget.isVisible():
+                self.dockwidget.close()
+            else:
+                self.dockwidget.show()
+                self.dockwidget.raise_()
+            return
+
         if not self.pluginIsActive:
             self.pluginIsActive = True
 

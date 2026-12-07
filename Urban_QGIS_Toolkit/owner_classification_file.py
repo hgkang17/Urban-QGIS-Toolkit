@@ -101,6 +101,52 @@ def build_pnu_queries(pnus, prefix_length=13):
     return sorted({pnu[:prefix_length] for pnu in normalized})
 
 
+def count_possession_records(api_key, pnu_query, urlopen=None):
+    if urlopen is None:
+        urlopen = urllib.request.urlopen
+    params = {
+        "key": api_key,
+        "pnu": pnu_query,
+        "format": "json",
+        "numOfRows": "1",
+        "pageNo": "1",
+    }
+    url = POSSESSION_API_URL + "?" + urllib.parse.urlencode(params)
+    try:
+        with urlopen(url, timeout=30) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except Exception as error:
+        safe_error = str(error).replace(api_key, "***")
+        raise RuntimeError(f"VWorld 소유정보 건수 확인 실패({pnu_query}): {safe_error}") from error
+    _records, total_count = parse_possession_response(payload)
+    return total_count
+
+
+def plan_pnu_queries(api_key, pnus, prefix_length=13, urlopen=None, progress_callback=None):
+    normalized = sorted({normalize_pnu(pnu) for pnu in pnus} - {""})
+    if len(normalized) <= 20:
+        return normalized
+
+    groups = {}
+    for pnu in normalized:
+        groups.setdefault(pnu[:prefix_length], []).append(pnu)
+
+    queries = []
+    for index, (prefix, members) in enumerate(sorted(groups.items()), start=1):
+        if progress_callback:
+            progress_callback(index, len(groups))
+        if len(members) == 1:
+            queries.extend(members)
+            continue
+        total_count = count_possession_records(api_key, prefix, urlopen=urlopen)
+        prefix_pages = max(1, math.ceil(total_count / POSSESSION_PAGE_SIZE))
+        if prefix_pages < len(members):
+            queries.append(prefix)
+        else:
+            queries.extend(members)
+    return queries
+
+
 def parse_possession_response(payload):
     if not isinstance(payload, dict):
         raise RuntimeError("VWorld 소유정보 응답이 JSON 객체가 아닙니다.")

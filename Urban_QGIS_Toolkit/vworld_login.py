@@ -724,6 +724,8 @@ def vworld_download_matching_file(
     max_pages=5,
     skip_existing=True,
     check_only=False,
+    detail_url=None,
+    row_name=None,
 ):
     def report(**result):
         if result_callback is not None:
@@ -737,11 +739,12 @@ def vworld_download_matching_file(
     output_directory = os.path.abspath(output_directory)
     if not check_only:
         os.makedirs(output_directory, exist_ok=True)
-    detail_url = (
-        "https://www.vworld.kr/dtmk/dtmk_ntads_s002.do"
-        f"?datIde={dataset_id}&dsId={dataset_id}&datPageSize=100"
-        "&svcCde=MK&datPageIndex={}"
-    )
+    if detail_url is None:
+        detail_url = (
+            "https://www.vworld.kr/dtmk/dtmk_ntads_s002.do"
+            f"?datIde={dataset_id}&dsId={dataset_id}&datPageSize=100"
+            "&svcCde=MK&datPageIndex={}"
+        )
 
     async def _download_matching():
         try:
@@ -797,14 +800,22 @@ def vworld_download_matching_file(
                 )
                 file_rows = 0
                 for text in texts:
-                    name_match = re.search(r"([0-9A-Za-z_가-힣().\-]+\.zip)", text)
-                    if not name_match:
-                        continue
-                    file_rows += 1
-                    name = name_match.group(1)
+                    if row_name is not None:
+                        name = row_name(text)
+                        file_rows += 1
+                        if not name:
+                            continue
+                    else:
+                        name_match = re.search(r"([0-9A-Za-z_가-힣().\-]+\.zip)", text)
+                        if not name_match:
+                            continue
+                        file_rows += 1
+                        name = name_match.group(1)
                     if not pattern.fullmatch(name):
                         continue
                     date_match = re.search(r"기준일\s*(\d{4}-\d{2}(?:-\d{2})?)", text)
+                    if not date_match:
+                        date_match = re.search(r"갱신일\s*(\d{4}-\d{2}(?:-\d{2})?)", text)
                     base_date = date_match.group(1) if date_match else ""
                     candidates.append((base_date, name, page_number))
                 if file_rows < 100:
@@ -826,7 +837,10 @@ def vworld_download_matching_file(
 
             await page.goto(detail_url.format(page_number), wait_until="domcontentloaded")
             await page.wait_for_selector("article article ul > li", state="attached", timeout=15000)
-            target_item = page.locator("article article ul > li").filter(has_text=filename).first
+            target_item = page.locator("article article ul > li").filter(has_text=filename)
+            if row_name is not None and base_date:
+                target_item = target_item.filter(has_text=base_date)
+            target_item = target_item.first
             if not await target_item.count():
                 raise RuntimeError(f"다운로드 직전에 목록에서 파일이 사라졌습니다: {filename}")
             download_button = target_item.get_by_role("button", name="다운로드", exact=True)
