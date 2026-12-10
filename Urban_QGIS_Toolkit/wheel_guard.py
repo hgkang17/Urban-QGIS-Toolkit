@@ -26,3 +26,8 @@ def block_wheel(owner, widgets):
 
 def block_combo_wheel(root):
     return block_wheel(root, root.findChildren(QtWidgets.QComboBox))
+
+
+def use_styled_combo_items(root):
+    for combo in root.findChildren(QtWidgets.QComboBox):
+        combo.setItemDelegate(QtWidgets.QStyledItemDelegate(combo))

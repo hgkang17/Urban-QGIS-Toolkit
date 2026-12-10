@@ -6,18 +6,22 @@ import threading
 from qgis.core import QgsProject, QgsVectorLayer
 from qgis.PyQt import QtCore, QtGui, QtWidgets
 
+from . import download_registry as registry
 from .elevation_analysis_file import (
+    DEFAULT_DATA_FOLDER_NAME,
     DISTRICTS,
     ElevationAnalysisController,
     connect_home_path_placeholder,
     connect_project_location_changed,
+    default_data_root,
     disconnect_project_location_changed,
     project_home_or_desktop,
 )
 from .dict_DB import UMD_dict
 from .mnum_symbol import apply_mnum_symbol_to_layer, has_mnum_field
 from .utils import check_playwright_installed
-from .vworld_login import vworld_download_matching_file
+from .download_toggle import DownloadToggle, lock_widgets
+from .vworld_login import cancel_download_task, vworld_download_matching_file
 from .wheel_guard import block_wheel
 
 
@@ -101,6 +105,7 @@ CATALOG = (
         ("15. 비행", (("UI701", 30444), ("UI702", 30275))),
         ("16. 자연재해", (("UP201", 30396), ("UP401", 30315))),
         ("17. 폐기물 환경", (("UM501", 30439),)),
+        ("18. 상수원보호구역", (("UM710", 30372),)),
     )),
 )
 
@@ -172,8 +177,7 @@ def cadastral_filename_regex(crs, tokens, district):
 
 def labeled_filename(filename, base_date, label=""):
     stem, extension = os.path.splitext(filename)
-    digits = re.findall(r"\d+", base_date or "")
-    date_text = ".".join([digits[0][-2:]] + digits[1:]) if len(digits) >= 2 else ""
+    date_text = short_date(base_date)
     if label:
         stem += f"({label})"
     if date_text:
@@ -181,20 +185,49 @@ def labeled_filename(filename, base_date, label=""):
     return stem + extension
 
 
+DATE_IN_NAME = r"\d{2}\.\d{2}(?:\.\d{2})?|\d{6}|\d{4}"
+
+
 def local_version_regex(vworld_regex, label):
     assert vworld_regex.endswith(r"\.zip")
     base = vworld_regex[: -len(r"\.zip")]
     label_part = re.escape(f"({label})") if label else ""
-    return base + label_part + r"\((\d{2}\.\d{2}(?:\.\d{2})?)\)(?:\.zip)?"
+    return base + label_part + rf"\(({DATE_IN_NAME})\)(?:\.zip)?"
 
 
 def date_key(date_text):
-    return tuple(int(part) for part in re.findall(r"\d+", date_text or ""))
+    text = date_text or ""
+    if text.isdigit() and len(text) in (4, 6):
+        return tuple(int(text[index:index + 2]) for index in range(0, len(text), 2))
+    parts = re.findall(r"\d+", text)
+    if parts and len(parts[0]) == 4:
+        parts[0] = parts[0][-2:]
+    return tuple(int(part) for part in parts)
+
+
+def is_newer(remote, local):
+    if not remote:
+        return False
+    if not local:
+        return True
+    remote_key, local_key = date_key(remote), date_key(local)
+    size = min(len(remote_key), len(local_key))
+    return remote_key[:size] > local_key[:size]
+
+
+def same_version(remote, local):
+    if not remote or not local:
+        return False
+    remote_key, local_key = date_key(remote), date_key(local)
+    size = min(len(remote_key), len(local_key))
+    return remote_key[:size] == local_key[:size]
 
 
 def short_date(base_date):
     digits = re.findall(r"\d+", base_date or "")
-    return ".".join([digits[0][-2:]] + digits[1:]) if len(digits) >= 2 else ""
+    if len(digits) < 2:
+        return ""
+    return digits[0][-2:] + "".join(part.zfill(2) for part in digits[1:])
 
 
 def local_versions(folder, version_regex):
@@ -357,7 +390,27 @@ def district_filename_stem(stem, city):
     return re.sub(r"^([^()]*)", lambda m: f"{m.group(1)}_{city}", stem, count=1)
 
 
-def district_folder(item_folder, city):
+def district_folder(item_folder, city, province_names=()):
+    top = os.path.normpath(item_folder)
+    while not os.path.basename(top).startswith("●"):
+        parent = os.path.dirname(top)
+        if parent == top:
+            return legacy_district_folder(item_folder, city)
+        top = parent
+    name = os.path.basename(top)[1:]
+    region = city if city and city != "전체" else ""
+    province = next((p for p in province_names if name.startswith(p + " ")), None)
+    if province:
+        rest = name[len(province) + 1:]
+        new_name = " ".join(part for part in (province, region, rest) if part)
+    else:
+        lead = province_names[0] if province_names else ""
+        new_name = " ".join(part for part in (lead, region, name) if part)
+    relative = os.path.relpath(os.path.normpath(item_folder), top)
+    return os.path.normpath(os.path.join(os.path.dirname(top), "●" + new_name, relative))
+
+
+def legacy_district_folder(item_folder, city):
     return os.path.join(item_folder, DISTRICT_SUBFOLDER, city)
 
 
@@ -437,6 +490,10 @@ def extract_district_files(shp_paths, output_folder, city, codes):
 
 
 def vworld_ready(iface, dock_widget, root):
+    if not os.path.isdir(root) and os.path.basename(root) == DEFAULT_DATA_FOLDER_NAME and os.path.isdir(
+        os.path.dirname(root)
+    ):
+        os.makedirs(root, exist_ok=True)
     if not os.path.isdir(root):
         QtWidgets.QMessageBox.warning(dock_widget, "저장 폴더 확인", f"폴더가 없습니다:\n{root}")
         return False
@@ -450,6 +507,106 @@ def vworld_ready(iface, dock_widget, root):
         )
         return False
     return True
+
+
+REGISTRY_KIND = "연속주제도"
+
+
+def legacy_data_roots():
+    return [project_home_or_desktop()]
+
+
+def city_versions(job):
+    city = job.get("city")
+    folders = [folder for folder in (job.get("city_folder"), job.get("legacy_city_folder"))
+               if folder and os.path.isdir(folder)]
+    if not city or not folders:
+        return []
+    pattern = re.compile(job["version_regex"])
+    found = {}
+    for folder in folders:
+        for name in os.listdir(folder):
+            stem, extension = os.path.splitext(name)
+            if extension.lower() not in (".shp", ".없음"):
+                continue
+            original = stem.replace(f"_{city}", "", 1)
+            match = pattern.match(original)
+            if not match:
+                continue
+            paths = found.setdefault(match.group(1), [])
+            if extension.lower() == ".shp":
+                paths.append(os.path.join(folder, name))
+    return sorted(((date_key(text), text, sorted(paths)) for text, paths in found.items()), reverse=True)
+
+
+def newest_local_date(job):
+    dates = [versions[0] for versions in (local_versions(job["folder"], job["version_regex"]),
+                                          city_versions(job)) if versions]
+    return max(dates, key=lambda version: version[0])[1] if dates else None
+
+
+def local_source(job, as_of=None):
+    version = choose_version(local_versions(job["folder"], job["version_regex"]), as_of)
+    if version is not None:
+        return "zip", version[1], version[2]
+    city_version = choose_version(city_versions(job), as_of) if job.get("city") else None
+    if city_version is not None:
+        return "city", city_version[1], city_version[2]
+    return None
+
+
+def object_particle(word):
+    last = word[-1:] if word else ""
+    if not ("가" <= last <= "힣"):
+        return "을(를)"
+    return "을" if (ord(last) - 0xAC00) % 28 else "를"
+
+
+def offer_existing_data(parent, kind, key, current_root, jobs_at, what,
+                        extra=None, allow_update=True, new_text="현재 폴더에 새로 받기", city=None, for_load=False):
+    current_jobs = jobs_at(current_root)
+    missing = [index for index, job in enumerate(current_jobs) if not newest_local_date(job)]
+    if not current_jobs or not missing:
+        return registry.NEW, None
+
+    def fills_missing(root):
+        jobs = jobs_at(root)
+        return any(index < len(jobs) and newest_local_date(jobs[index]) for index in missing)
+
+    def summary(root):
+        jobs = jobs_at(root)
+        dates = [date for date in (newest_local_date(job) for job in jobs) if date]
+        newest = max(dates, key=date_key) if dates else None
+        return len(dates), len(jobs), newest
+
+    candidates = registry.other_locations(
+        kind, key, current_root, lambda root: summary(root)[0] > 0,
+        extra=legacy_data_roots() if extra is None else extra,
+    )
+    candidates = [root for root in candidates if fills_missing(root)]
+    if not candidates:
+        return registry.NEW, None
+    rows = []
+    for root in candidates:
+        found, total, newest = summary(root)
+        rows.append((root, f"최신 기준일 {newest} · 체크한 {total}개 중 {found}개 있음"))
+    where = f"{candidates[0]} 폴더에" if len(candidates) == 1 else "아래 폴더에"
+    if city and for_load:
+        how = f"{city}{object_particle(city)} 잘라 불러올까요?"
+    elif city:
+        how = f"{city}{object_particle(city)} 잘라 불러올 수 있습니다. 어떻게 할까요?"
+    elif for_load:
+        how = "그 폴더 자료를 불러올까요?"
+    else:
+        how = "그 폴더 자료를 그대로 불러올 수 있습니다. 어떻게 할까요?"
+    message = f"{where} {what} 자료가 있습니다.\n{how}"
+    del allow_update
+    new_text = None if for_load else "VWorld에서 새로 받기"
+    new_tip = None if for_load else "아래 폴더는 쓰지 않고 지금 저장 폴더에 VWorld 에서 새로 받습니다(로그인 필요)."
+    city_text = f"{city} 불러오기" if city else None
+    return registry.ask_reuse(parent, "받아 둔 자료가 있습니다", message, rows,
+                              allow_update=False, new_text=new_text, city_text=city_text, new_tip=new_tip,
+                              show_load=not city, compact=True, load_text="불러오기")
 
 
 class ContinuousThemeController(QtCore.QObject):
@@ -469,6 +626,7 @@ class ContinuousThemeController(QtCore.QObject):
         self._mode = None
         self._cancel_requested = False
         self._cancelled_count = 0
+        self._root_override = None
         self._bind_ui()
 
     def _bind_ui(self):
@@ -486,7 +644,6 @@ class ContinuousThemeController(QtCore.QObject):
         self.check_button = dock.btn_theme_check_update
         self.download_button = dock.btn_theme_download
         self.load_button = dock.btn_theme_load
-        self.cancel_button = dock.btn_theme_cancel
         self.progress = dock.progress_theme
         self.status = dock.label_theme_status
 
@@ -495,12 +652,11 @@ class ContinuousThemeController(QtCore.QObject):
             self.province_combo.addItem(province[0], province)
         self.province_combo.setCurrentIndex(max(0, self.province_combo.findText("경기도")))
         self.crs_combo.clear()
-        self.crs_combo.addItem("Bessel 중부원점 (EPSG:5174)", "5174")
-        self.crs_combo.addItem("GRS80 중부원점 (EPSG:5186)", "5186")
+        for code, full_name in (("5174", "Bessel 중부원점 (EPSG:5174)"), ("5186", "GRS80 중부원점 (EPSG:5186)")):
+            self.crs_combo.addItem(code, code)
+            self.crs_combo.setItemData(self.crs_combo.count() - 1, full_name, QtCore.Qt.ItemDataRole.ToolTipRole)
 
-        connect_home_path_placeholder(
-            self.root_edit, project_home_or_desktop
-        )
+        connect_home_path_placeholder(self.root_edit, default_data_root)
         connect_project_location_changed(self._on_home_path_changed)
         try:
             from qgis.core import QgsApplication
@@ -520,12 +676,10 @@ class ContinuousThemeController(QtCore.QObject):
         self.expand_toggle_button.clicked.connect(self._toggle_all_expanded)
         self.tree.itemExpanded.connect(self._update_expand_toggle_text)
         self.tree.itemCollapsed.connect(self._update_expand_toggle_text)
-        self.check_button.clicked.connect(self.check_updates)
-        self.download_button.clicked.connect(self.start_download)
+        self.check_toggle = DownloadToggle(self.check_button, self.check_updates, self.cancel, "확인")
+        self.download_toggle = DownloadToggle(self.download_button, self.start_download, self.cancel)
         self.load_button.clicked.connect(self.load_selected)
         self.tree.itemChanged.connect(self._on_item_changed)
-        self.cancel_button.clicked.connect(self.cancel)
-        self.cancel_button.setEnabled(False)
         self._wheel_guard = block_wheel(
             self,
             (self.province_combo, self.crs_combo, self.district_combo, self.load_date_combo),
@@ -533,6 +687,18 @@ class ContinuousThemeController(QtCore.QObject):
         self._on_item_changed()
         self._update_expand_toggle_text()
         self._refresh_local()
+        self.tab_page = getattr(dock, "tab_continuous_theme", None)
+        if self.tab_page is not None:
+            self.tab_page.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if watched is self.tab_page and event.type() == QtCore.QEvent.Type.Show:
+            if not (self.download_toggle.running or self.check_toggle.running):
+                try:
+                    self._refresh_local()
+                except RuntimeError:
+                    pass
+        return False
 
     def _fill_tree(self):
         checked = QtCore.Qt.CheckState.Checked
@@ -649,7 +815,17 @@ class ContinuousThemeController(QtCore.QObject):
             self._refresh_local()
 
     def _effective_root(self):
-        return self.root_edit.text().strip() or project_home_or_desktop()
+        return self._root_override or self.root_edit.text().strip() or default_data_root()
+
+    def _jobs_at(self, root):
+        saved, self._root_override = self._root_override, root
+        try:
+            return self.build_jobs(create=False)
+        finally:
+            self._root_override = saved
+
+    def _province_key(self):
+        return self.province_combo.currentData()[0]
 
     def _on_home_path_changed(self, *_args):
         try:
@@ -687,12 +863,15 @@ class ContinuousThemeController(QtCore.QObject):
                 "regex": regex,
                 "version_regex": local_version_regex(regex, item_name),
                 "folder": folder,
+                "root": root,
+                "province_key": province[0],
                 "province_root": province_root,
                 "category_folder": category_folder,
                 "item": item,
                 "city": split_city,
                 "city_codes": codes if split_city else set(),
-                "city_folder": district_folder(folder, split_city) if split_city else None,
+                "city_folder": district_folder(folder, split_city, folder_names) if split_city else None,
+                "legacy_city_folder": legacy_district_folder(folder, split_city) if split_city else None,
                 "top_group": f"●{folder_label} {split_city} 연속주제도" if split_city else None,
             })
         return jobs
@@ -711,10 +890,11 @@ class ContinuousThemeController(QtCore.QObject):
                 continue
             newest = None
             for job in self.jobs_for_item(item, create=False):
-                versions = local_versions(job["folder"], job["version_regex"])
+                versions = local_versions(job["folder"], job["version_regex"]) + city_versions(job)
                 all_dates.update(version[1] for version in versions)
-                if versions and (newest is None or versions[0][0] > date_key(newest)):
-                    newest = versions[0][1]
+                for version in versions:
+                    if newest is None or version[0] > date_key(newest):
+                        newest = version[1]
             self._set_item_state(item, f"로컬 {newest}" if newest else "로컬 없음", self.COLOR_HINT)
 
         current = self.load_date_combo.currentData()
@@ -735,13 +915,19 @@ class ContinuousThemeController(QtCore.QObject):
         return vworld_ready(self.iface, self.dock_widget, self._effective_root())
 
     def _set_busy(self, busy):
-        for widget in (
-            self.check_button, self.download_button, self.load_button,
-            self.province_combo, self.crs_combo, self.root_edit, self.root_browse,
-            self.district_combo, self.tree, self.check_toggle_button,
-        ):
-            widget.setEnabled(not busy)
-        self.cancel_button.setEnabled(busy)
+        started = None
+        if busy:
+            started = self.check_button if self._mode == "check" else self.download_button
+        lock_widgets(
+            (self.check_button, self.download_button, self.load_button,
+             self.province_combo, self.crs_combo, self.root_edit, self.root_browse,
+             self.district_combo, self.tree, self.check_toggle_button),
+            busy, keep=started,
+        )
+        self.check_toggle.set_running(busy and self._mode == "check")
+        self.download_toggle.set_running(busy and self._mode == "download")
+        if busy:
+            (self.download_button if self._mode == "check" else self.check_button).setEnabled(False)
         if not busy:
             self._on_item_changed()
             self.district_combo.setEnabled(province_can_split(self.province_combo.currentData()))
@@ -750,7 +936,59 @@ class ContinuousThemeController(QtCore.QObject):
         self._start_queue("check")
 
     def start_download(self):
+        if self._jobs:
+            return
+        choice = offer_existing_data(
+            self.dock_widget, REGISTRY_KIND, self._province_key(), self._effective_root(),
+            self._jobs_at, f"{self.province_combo.currentText()} 연속주제도",
+            city=self._split_city(),
+        )
+        if choice is None:
+            return
+        action, root = choice
+        if action == registry.LOAD:
+            self._load_from_root(root)
+            return
+        if action == registry.CITY:
+            self._load_city_copy(root)
+            return
+        self._root_override = root if action == registry.UPDATE else None
         self._start_queue("download")
+        if not self._jobs:
+            self._root_override = None
+
+    def _split_city(self):
+        province = self.province_combo.currentData()
+        city = self._selected_city() if province_can_split(province) else None
+        if not city:
+            return None
+        return city if district_codes(city, set(province[1]) | set(province[2])) else None
+
+    def _load_city_copy(self, root):
+        current_jobs = self.build_jobs(create=False)
+        self._root_override = root
+        try:
+            jobs = self.build_jobs(create=False)
+        finally:
+            self._root_override = None
+        for job, current in zip(jobs, current_jobs):
+            job["city_folder"] = current["city_folder"]
+        loaded = self._load_jobs(jobs, as_of=None)
+        registry.remember(REGISTRY_KIND, self._province_key(), root)
+        self._refresh_local()
+        self.status.setStyleSheet(f"color: {self.COLOR_OK};")
+        self.status.setText(f"{self._split_city()}만 잘라 지금 저장 폴더에 저장·불러옴: {loaded}개 레이어 "
+                            f"(시도 파일: {root})")
+
+    def _load_from_root(self, root):
+        self._root_override = root
+        try:
+            loaded = self._load_jobs(self.build_jobs(create=False), as_of=None)
+        finally:
+            self._root_override = None
+        registry.remember(REGISTRY_KIND, self._province_key(), root)
+        self.status.setStyleSheet(f"color: {self.COLOR_OK};")
+        self.status.setText(f"받아 둔 폴더에서 불러옴: {loaded}개 레이어 · {root}")
 
     def _start_queue(self, mode):
         if self._jobs:
@@ -780,7 +1018,7 @@ class ContinuousThemeController(QtCore.QObject):
         verb = "확인" if self._mode == "check" else "받는"
         self.status.setStyleSheet(f"color: {self.COLOR_HINT};")
         self.status.setText(f"{done + 1}/{self._total} · {job['label']} {verb} 중...")
-        vworld_download_matching_file(
+        self._task = vworld_download_matching_file(
             self.dock_widget,
             job["dataset_id"],
             job["regex"],
@@ -800,6 +1038,7 @@ class ContinuousThemeController(QtCore.QObject):
         result["job"] = job
         result["label"] = job["label"]
         if self._mode == "download" and result.get("status") in ("downloaded", "skipped"):
+            registry.remember(REGISTRY_KIND, job["province_key"], job["root"])
             try:
                 shp_paths = run_without_freezing(prepare_shapefiles, result["path"])
             except Exception as error:
@@ -831,6 +1070,10 @@ class ContinuousThemeController(QtCore.QObject):
         self._mode = None
         self._set_busy(False)
         self.progress.setValue(100)
+        if self._root_override:
+            override_root = self._root_override
+        else:
+            override_root = None
         self._refresh_local()
         if mode == "check":
             summary = self._show_check_results()
@@ -846,7 +1089,7 @@ class ContinuousThemeController(QtCore.QObject):
         self.status.setText(summary)
         labels = {
             "downloaded": "받음", "skipped": "이미 최신", "available": "VWorld",
-            "not_found": "자료 없음", "failed": "실패",
+            "not_found": "자료 없음", "failed": "실패", "cancelled": "취소",
         }
         lines = [summary, ""]
         for result in self._results:
@@ -859,6 +1102,9 @@ class ContinuousThemeController(QtCore.QObject):
         print("[연속주제도]\n" + "\n".join(lines))
         if self.iface is not None:
             self.iface.messageBar().pushInfo("K_Auto 연속주제도", summary)
+        if override_root:
+            self._root_override = None
+            self._refresh_local()
         self._total = 0
 
     def _download_summary(self):
@@ -882,14 +1128,13 @@ class ContinuousThemeController(QtCore.QObject):
             needs_update = False
             for result in results:
                 job = result["job"]
-                versions = local_versions(job["folder"], job["version_regex"])
-                local = versions[0][1] if versions else None
+                local = newest_local_date(job)
                 remote = short_date(result.get("base_date")) if result.get("status") == "available" else None
                 if local and (local_newest is None or date_key(local) > date_key(local_newest)):
                     local_newest = local
                 if remote and (remote_newest is None or date_key(remote) > date_key(remote_newest)):
                     remote_newest = remote
-                if remote and (local is None or date_key(remote) > date_key(local)):
+                if remote and is_newer(remote, local):
                     needs_update = True
             if remote_newest is None:
                 self._set_item_state(item, f"로컬 {local_newest or '없음'} · VWorld 자료 없음", self.COLOR_HINT)
@@ -900,22 +1145,39 @@ class ContinuousThemeController(QtCore.QObject):
                 )
             else:
                 self._set_item_state(item, f"최신 {remote_newest}", self.COLOR_OK)
-        return f"갱신 확인 완료: 갱신 있음 {update_count}개 항목 (빨간 글씨) · 다운로드를 누르면 새 기준일만 받습니다"
+        return f"갱신 확인 완료: 갱신 있음 {update_count}개 항목 (빨간 글씨) · [신규 다운로드]를 누르면 새 기준일만 받습니다"
 
     def cancel(self):
         if not self._jobs:
             return
         self._cancel_requested = True
-        self.cancel_button.setEnabled(False)
         self.status.setStyleSheet(f"color: {self.COLOR_UPDATE};")
-        self.status.setText("취소 중... 지금 받는 파일까지만 끝내고 멈춥니다.")
+        self.status.setText("취소 중... 받던 파일을 멈추고 있습니다.")
+        cancel_download_task(getattr(self, "_task", None))
 
     def load_selected(self):
+        if self._jobs:
+            return
+        choice = offer_existing_data(
+            self.dock_widget, REGISTRY_KIND, self._province_key(), self._effective_root(),
+            self._jobs_at, f"{self.province_combo.currentText()} 연속주제도",
+            allow_update=False, city=self._split_city(), for_load=True,
+        )
+        if choice is None:
+            return
+        if choice[0] == registry.LOAD:
+            self._load_from_root(choice[1])
+            return
+        if choice[0] == registry.CITY:
+            self._load_city_copy(choice[1])
+            return
         as_of = self.load_date_combo.currentData()
         jobs = []
         for item in self._job_items():
             jobs.extend(self.jobs_for_item(item, create=False))
         loaded = self._load_jobs(jobs, as_of=as_of)
+        if loaded:
+            registry.remember(REGISTRY_KIND, self._province_key(), self._effective_root())
         label = "최신" if as_of is None else f"{as_of} 기준"
         if loaded is None:
             return
@@ -938,16 +1200,19 @@ class ContinuousThemeController(QtCore.QObject):
             if job_key in seen:
                 continue
             seen.add(job_key)
-            version = choose_version(local_versions(job["folder"], job["version_regex"]), as_of)
-            if version is None:
+            source = local_source(job, as_of)
+            if source is None:
                 missing.append(job["label"])
                 continue
-            try:
-                shp_paths = run_without_freezing(prepare_shapefiles, version[2])
-            except Exception as error:
-                print(f"[연속주제도] 압축 해제 실패: {version[2]} · {error}")
-                continue
-            if job.get("city"):
+            if source[0] == "city":
+                shp_paths = source[2]
+            else:
+                try:
+                    shp_paths = run_without_freezing(prepare_shapefiles, source[2])
+                except Exception as error:
+                    print(f"[연속주제도] 압축 해제 실패: {source[2]} · {error}")
+                    continue
+            if job.get("city") and source[0] == "zip":
                 self.status.setText(f"{job['label']} · {job['city']} 자르는 중...")
                 try:
                     shp_paths = run_without_freezing(

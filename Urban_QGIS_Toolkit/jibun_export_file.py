@@ -27,13 +27,19 @@ from qgis.core import (
 
 from .elevation_analysis_file import (
     connect_home_path_placeholder,
-    project_home_or_desktop,
+    default_data_root,
     setup_elevation_analysis,
 )
+from . import download_registry as registry
+from .download_toggle import DownloadToggle, lock_widgets
+from .vworld_login import cancel_download_task
+
+CADASTRAL_REGISTRY_KIND = "연속지적도"
 from . import continuous_theme_file as theme_module
 from .jibun_export_algorithm import JibunLabelDxfAlgorithm
 from .Kras_api_file import show_map_Vworld_2Dapi
 from .wheel_guard import block_wheel
+from .landprice_file import LandPriceController
 from .owner_classification_file import (
     aggregate_possession_records,
     classify_owner_value,
@@ -143,6 +149,7 @@ class JibunExportTabController(QtCore.QObject):
         self.dock_widget = dock_widget
         self.plugin_dir = plugin_dir
         self._bind_ui()
+        self.landprice_controller = LandPriceController(self)
         self._connect_signals()
         self._on_layer_changed(self.layer_combo.currentLayer())
 
@@ -189,9 +196,15 @@ class JibunExportTabController(QtCore.QObject):
         self.download_root_edit = dock.input_jibun_download_root
         self.download_root_browse = dock.btn_jibun_download_root_browse
         self.download_button = dock.btn_jibun_download_cadastral
+        self.check_button = dock.btn_jibun_check_update
+        self.load_local_button = dock.btn_jibun_load_local
+        self.load_checkbox = dock.cb_jibun_load_qgis
+        self._download_mode = None
 
         self.progress = dock.progress_jibun_export
         self.status = dock.label_jibun_status
+        self.download_progress = dock.progress_jibun_download
+        self.download_status = dock.label_jibun_download_status
 
         self.layer_combo.setFilters(QgsMapLayerProxyModel.PolygonLayer)
         self.layer_combo.setShowCrs(True)
@@ -244,7 +257,7 @@ class JibunExportTabController(QtCore.QObject):
                 self.download_crs_combo.count() - 1, full_name, QtCore.Qt.ItemDataRole.ToolTipRole
             )
         self._populate_download_districts()
-        connect_home_path_placeholder(self.download_root_edit, project_home_or_desktop)
+        connect_home_path_placeholder(self.download_root_edit, default_data_root)
 
         self.advanced_widget.setVisible(False)
 
@@ -253,7 +266,14 @@ class JibunExportTabController(QtCore.QObject):
     def _connect_signals(self):
         self.load_cadastral_button.clicked.connect(self._ask_load_vworld_cadastral)
         self.download_province_combo.currentIndexChanged.connect(self._populate_download_districts)
-        self.download_button.clicked.connect(self.download_cadastral_shp)
+        self._download_task = None
+        self.download_toggle = DownloadToggle(
+            self.download_button, self.download_cadastral_shp, self.cancel_cadastral_download
+        )
+        self.check_toggle = DownloadToggle(
+            self.check_button, self.check_cadastral_update, self.cancel_cadastral_download, "확인"
+        )
+        self.load_local_button.clicked.connect(self.load_local_cadastral)
         self.download_root_browse.clicked.connect(self._choose_download_root)
         self.detect_layer_button.clicked.connect(self.detect_cadastral_layer)
         for role, detect_button in self.field_detect_buttons.items():
@@ -317,10 +337,11 @@ class JibunExportTabController(QtCore.QObject):
             return None
 
         root = QgsProject.instance().layerTreeRoot()
-        group = root.findGroup(self.CADASTRAL_GROUP_NAME)
-        if group is None:
-            group = root.insertGroup(0, self.CADASTRAL_GROUP_NAME)
-        group.addLayer(layer)
+        if root.findLayer(layer.id()) is None:
+            group = root.findGroup(self.CADASTRAL_GROUP_NAME)
+            if group is None:
+                group = root.insertGroup(0, self.CADASTRAL_GROUP_NAME)
+            group.addLayer(layer)
 
         self.layer_combo.setLayer(layer)
         self.status.setStyleSheet("color: rgb(22, 125, 72);")
@@ -341,7 +362,16 @@ class JibunExportTabController(QtCore.QObject):
         self.download_district_combo.blockSignals(False)
 
     def _download_root(self):
-        return self.download_root_edit.text().strip() or project_home_or_desktop()
+        return (getattr(self, "_root_override", None) or self.download_root_edit.text().strip()
+                or default_data_root())
+
+    def _cadastral_jobs_at(self, root):
+        saved, self._root_override = getattr(self, "_root_override", None), root
+        try:
+            job = self.cadastral_download_job(create=False)
+        finally:
+            self._root_override = saved
+        return [job] if job else []
 
     def _choose_download_root(self):
         path = QtWidgets.QFileDialog.getExistingDirectory(
@@ -367,28 +397,62 @@ class JibunExportTabController(QtCore.QObject):
             "dataset_id": theme_module.CADASTRAL_DATASETS[crs],
             "regex": regex,
             "folder": folder,
+            "version_regex": theme_module.local_version_regex(regex, "연속지적도"),
+            "root": self._download_root(),
+            "province_key": province[0],
         }
 
-    def _set_download_busy(self, busy):
-        for widget in (
-            self.download_province_combo, self.download_district_combo,
-            self.download_crs_combo, self.download_root_edit, self.download_root_browse,
-            self.download_button,
-        ):
-            widget.setEnabled(not busy)
+    def _set_download_busy(self, busy, mode="download"):
+        self._download_mode = mode if busy else None
+        started = None
+        if busy:
+            started = self.check_button if mode == "check" else self.download_button
+        lock_widgets(
+            (self.download_province_combo, self.download_district_combo,
+             self.download_crs_combo, self.download_root_edit, self.download_root_browse,
+             self.download_button, self.check_button, self.load_local_button, self.load_checkbox),
+            busy, keep=started,
+        )
+        self.download_toggle.set_running(busy and mode == "download")
+        self.check_toggle.set_running(busy and mode == "check")
+        if busy:
+            (self.download_button if mode == "check" else self.check_button).setEnabled(False)
+
+    def cancel_cadastral_download(self):
+        self.download_status.setStyleSheet("color: rgb(180, 45, 45);")
+        self.download_status.setText("취소 중... 받던 파일을 멈추고 있습니다.")
+        cancel_download_task(self._download_task)
 
     def download_cadastral_shp(self):
-        if not theme_module.vworld_ready(self.iface, self.dock_widget, self._download_root()):
-            return
-        job = self.cadastral_download_job(create=True)
-        if job is None:
+        if self.cadastral_download_job(create=False) is None:
             self._warn("시군구를 골라 주세요.")
             return
+        choice = theme_module.offer_existing_data(
+            self.dock_widget, CADASTRAL_REGISTRY_KIND, self.download_province_combo.currentData()[0],
+            self._download_root(), self._cadastral_jobs_at,
+            f"{self.download_district_combo.currentText().strip()} 연속지적도",
+        )
+        if choice is None:
+            return
+        action, other_root = choice
+        if action == registry.LOAD:
+            job = self._cadastral_jobs_at(other_root)[0]
+            version = theme_module.choose_version(
+                theme_module.local_versions(job["folder"], job["version_regex"])
+            )
+            self._set_download_busy(True)
+            self._on_cadastral_downloaded({"status": "reused", "path": version[2]}, job)
+            return
+        self._root_override = other_root if action == registry.UPDATE else None
+        if not theme_module.vworld_ready(self.iface, self.dock_widget, self._download_root()):
+            self._root_override = None
+            return
+        job = self.cadastral_download_job(create=True)
         self._set_download_busy(True)
-        self.progress.setValue(0)
-        self.status.setStyleSheet("color: rgb(85, 93, 109);")
-        self.status.setText(f"연속지적도 {job['district']} 받는 중...")
-        theme_module.vworld_download_matching_file(
+        self.download_progress.setValue(0)
+        self.download_status.setStyleSheet("color: rgb(85, 93, 109);")
+        self.download_status.setText(f"연속지적도 {job['district']} 받는 중...")
+        self._download_task = theme_module.vworld_download_matching_file(
             self.dock_widget,
             job["dataset_id"],
             job["regex"],
@@ -399,35 +463,128 @@ class JibunExportTabController(QtCore.QObject):
             result_callback=lambda result: self._on_cadastral_downloaded(result, job),
         )
 
+    def check_cadastral_update(self):
+        job = self.cadastral_download_job(create=False)
+        if job is None:
+            self._warn("시군구를 골라 주세요.")
+            return
+        if not theme_module.vworld_ready(self.iface, self.dock_widget, self._download_root()):
+            return
+        self._set_download_busy(True, mode="check")
+        self.download_progress.setValue(0)
+        self.download_status.setStyleSheet("color: rgb(85, 93, 109);")
+        self.download_status.setText(f"연속지적도 {job['district']} 갱신 확인 중...")
+        self._download_task = theme_module.vworld_download_matching_file(
+            self.dock_widget, job["dataset_id"], job["regex"], job["folder"],
+            result_callback=lambda result: self._on_cadastral_checked(result, job),
+            check_only=True,
+        )
+
+    def _on_cadastral_checked(self, result, job):
+        try:
+            versions = theme_module.local_versions(job["folder"], job["version_regex"])
+            local = versions[0][1] if versions else None
+            status = result.get("status")
+            self.download_progress.setValue(100)
+            if status == "available":
+                remote = theme_module.short_date(result.get("base_date"))
+                if theme_module.is_newer(remote, local):
+                    self.download_status.setStyleSheet("color: rgb(180, 45, 45);")
+                    self.download_status.setText(
+                        f"연속지적도 {job['district']}: 폴더 {local or '없음'} → VWorld {remote} 갱신 있음 · "
+                        "[신규 다운로드]를 누르면 새 기준일만 받습니다."
+                    )
+                else:
+                    self.download_status.setStyleSheet("color: rgb(22, 125, 72);")
+                    self.download_status.setText(f"연속지적도 {job['district']}: 최신 {remote} (갱신 없음)")
+            elif status == "cancelled":
+                self.download_progress.setValue(0)
+                self.download_status.setStyleSheet("color: rgb(180, 45, 45);")
+                self.download_status.setText("갱신 확인을 취소했습니다.")
+            elif status == "not_found":
+                self._warn(f"VWorld에 '{job['district']}' 연속지적도 파일이 없습니다.")
+            else:
+                self._show_download_error(f"갱신 확인 실패: {result.get('error', status)}")
+        finally:
+            self._set_download_busy(False)
+
+    def load_local_cadastral(self):
+        job = self.cadastral_download_job(create=False)
+        if job is None:
+            self._warn("시군구를 골라 주세요.")
+            return
+        versions = theme_module.local_versions(job["folder"], job["version_regex"])
+        if not versions:
+            choice = theme_module.offer_existing_data(
+                self.dock_widget, CADASTRAL_REGISTRY_KIND, self.download_province_combo.currentData()[0],
+                self._download_root(), self._cadastral_jobs_at,
+                f"{job['district']} 연속지적도", allow_update=False, new_text=None,
+            )
+            if choice is None or choice[0] != registry.LOAD:
+                if choice is not None:
+                    self.download_status.setStyleSheet("color: rgb(180, 45, 45);")
+                    self.download_status.setText(
+                        f"받아 둔 '{job['district']}' 연속지적도가 없습니다. [신규 다운로드]로 받아 주세요."
+                    )
+                return
+            job = self._cadastral_jobs_at(choice[1])[0]
+            versions = theme_module.local_versions(job["folder"], job["version_regex"])
+            if not versions:
+                return
+        self._set_download_busy(True)
+        newest = versions[0]
+        self._on_cadastral_downloaded({"status": "local", "path": newest[2], "date": newest[1]}, job)
+
     def _on_cadastral_downloaded(self, result, job):
         try:
+            self.download_toggle.set_running(False)
+            self.download_button.setEnabled(False)
+            self.check_button.setEnabled(False)
             status = result.get("status")
+            if status == "cancelled":
+                self.download_progress.setValue(0)
+                self.download_status.setStyleSheet("color: rgb(180, 45, 45);")
+                self.download_status.setText(f"연속지적도 {job['district']} 다운로드를 취소했습니다.")
+                return None
             if status == "not_found":
                 self._warn(f"VWorld에 '{job['district']}' 연속지적도 파일이 없습니다.")
                 return None
-            if status not in ("downloaded", "skipped"):
-                self._show_error(f"연속지적도를 받지 못했습니다: {result.get('error', status)}")
+            if status not in ("downloaded", "skipped", "reused", "local"):
+                self._show_download_error(f"연속지적도를 받지 못했습니다: {result.get('error', status)}")
                 return None
-            self.status.setText(f"연속지적도 {job['district']} 압축 푸는 중...")
+            registry.remember(CADASTRAL_REGISTRY_KIND, job["province_key"], job["root"])
+            if status in ("downloaded", "skipped") and not self.load_checkbox.isChecked():
+                self.download_progress.setValue(100)
+                self.download_status.setStyleSheet("color: rgb(22, 125, 72);")
+                note = "새로 받음" if status == "downloaded" else "이미 최신"
+                self.download_status.setText(f"연속지적도 {job['district']} {note} · 불러오기 안 함: {result['path']}")
+                return None
+            self.download_status.setText(f"연속지적도 {job['district']} 압축 푸는 중...")
             shp_paths = theme_module.run_without_freezing(
                 theme_module.prepare_shapefiles, result["path"]
             )
             layer = self._add_cadastral_shapefiles(shp_paths, job)
             if layer is None:
-                self._show_error(f"받은 파일에서 지적도 SHP를 열지 못했습니다: {result['path']}")
+                self._show_download_error(f"받은 파일에서 지적도 SHP를 열지 못했습니다: {result['path']}")
                 return None
             self.layer_combo.setLayer(layer)
-            self.progress.setValue(100)
-            note = "새로 받음" if status == "downloaded" else "이미 최신이라 폴더 파일 사용"
-            self.status.setStyleSheet("color: rgb(22, 125, 72);")
-            self.status.setText(
+            self.download_progress.setValue(100)
+            note = {
+                "downloaded": "새로 받음",
+                "skipped": "이미 최신이라 폴더 파일 사용",
+                "reused": f"받아 둔 폴더 파일 사용: {job['root']}",
+                "local": f"폴더에 받아 둔 {result.get('date', '')} 자료",
+            }[status]
+            self.download_status.setStyleSheet("color: rgb(22, 125, 72);")
+            self.download_status.setText(
                 f"연속지적도 {job['district']} {layer.featureCount():,}필지 ({note}) · 지적도 레이어로 선택했습니다."
             )
             return layer
         except Exception as error:
-            self._show_error(f"연속지적도를 불러오지 못했습니다: {error}")
+            self._show_download_error(f"연속지적도를 불러오지 못했습니다: {error}")
             return None
         finally:
+            self._root_override = None
             self._set_download_busy(False)
 
     def _add_cadastral_shapefiles(self, shp_paths, job):
@@ -563,8 +720,9 @@ class JibunExportTabController(QtCore.QObject):
 
         position = layers.index(chosen) + 1
         self.status.setStyleSheet("color: rgb(22, 125, 72);")
+        breakable_name = re.sub(r"([_)\]])", "\\1\u200b", chosen.name())
         self.status.setText(
-            f"지적도 레이어 자동감지 {position}/{len(layers)}: '{chosen.name()}'"
+            f"지적도 레이어 자동감지 {position}/{len(layers)}: '{breakable_name}'"
         )
         return chosen
 
@@ -622,6 +780,7 @@ class JibunExportTabController(QtCore.QObject):
         self.owner_field_combo.setLayer(layer)
         self.pnu_field_combo.setLayer(layer)
         if layer is None:
+            self.landprice_controller.on_layer_changed(None, None)
             self._update_classification_source_labels(layer)
             return
         detected = self._detect_fields(layer)
@@ -630,6 +789,7 @@ class JibunExportTabController(QtCore.QObject):
         self.jimok_field_combo.setField(detected["jimok"] or "")
         self.owner_field_combo.setField(detected["owner"] or "")
         self.pnu_field_combo.setField(detected["pnu"] or "")
+        self.landprice_controller.on_layer_changed(layer, detected["pnu"])
         self._update_classification_source_labels(layer)
         self._suggest_output_paths(layer)
 
@@ -1514,6 +1674,11 @@ class JibunExportTabController(QtCore.QObject):
 
     def _warn(self, message):
         QtWidgets.QMessageBox.warning(self.dock_widget, "입력 확인", message)
+
+    def _show_download_error(self, message):
+        self.download_status.setStyleSheet("color: rgb(180, 45, 45);")
+        self.download_status.setText(f"실패: {message}")
+        QtWidgets.QMessageBox.critical(self.dock_widget, "연속지적도 받기", message)
 
     def _show_error(self, message):
         self.status.setStyleSheet("color: rgb(180, 45, 45);")

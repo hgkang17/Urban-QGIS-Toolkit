@@ -34,11 +34,36 @@ from qgis.core import (
 from qgis.gui import QgsProjectionSelectionDialog
 
 from .utils import check_playwright_installed
-from .vworld_login import vworld_download_named_file
+from .download_toggle import DownloadToggle
+from .vworld_login import cancel_download_task, vworld_download_named_file
+
+
+class _FollowEnabled(QtCore.QObject):
+
+    def __init__(self, source, target, is_running):
+        super().__init__(source)
+        self.source = source
+        self.target = target
+        self.is_running = is_running
+        source.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if watched is self.source and event.type() == QtCore.QEvent.Type.EnabledChange:
+            self.target.setEnabled(self.source.isEnabled() and not self.is_running())
+        return False
 
 gdal.UseExceptions()
 
-DEFAULT_OUTPUT_FOLDER_NAME = "표고분석"
+DEFAULT_OUTPUT_FOLDER_NAME = "●표고경사"
+LEGACY_OUTPUT_FOLDER_NAME = "표고분석"
+
+DEFAULT_DATA_FOLDER_NAME = "qgis_shp"
+
+
+def default_data_root():
+    from . import download_registry as registry
+
+    return registry.last_root() or os.path.join(project_home_or_desktop(), DEFAULT_DATA_FOLDER_NAME)
 
 
 def project_home_or_desktop():
@@ -75,6 +100,9 @@ def connect_home_path_placeholder(line_edit, make_text):
 
     update()
     connect_project_location_changed(update)
+    from . import download_registry as registry
+
+    registry.add_root_listener(update)
 
 
 PROVINCES = (
@@ -180,6 +208,8 @@ class ElevationAnalysisController(QtCore.QObject):
         self.progress = dock.progress_elevation_analysis
         self.status = dock.label_elevation_status
         self.run_button = dock.btn_elevation_analysis
+        self.existing_button = dock.btn_elevation_analysis_existing
+        self._use_existing = False
         self.contour_layer_combo = dock.combo_elevation_contour_layer
         self.contour_field_combo = dock.combo_elevation_contour_field
         self.elevation_checkbox = dock.cb_elevation_tin
@@ -235,12 +265,16 @@ class ElevationAnalysisController(QtCore.QObject):
         self.output_dir_browse = dock.btn_elevation_output_browse
         self.output_dir_browse.setIcon(QgsApplication.getThemeIcon("mActionFileOpen.svg"))
         self.output_dir_browse.clicked.connect(self._choose_output_root)
-        connect_home_path_placeholder(
-            self.output_dir_edit,
-            lambda: os.path.join(project_home_or_desktop(), DEFAULT_OUTPUT_FOLDER_NAME),
-        )
+        connect_home_path_placeholder(self.output_dir_edit, default_data_root)
 
-        self.run_button.clicked.connect(self.run)
+        self._download_task = None
+        self.run_toggle = DownloadToggle(
+            self.run_button, self.run, self.cancel_download, partners=(self.existing_button,)
+        )
+        self.existing_button.clicked.connect(lambda _checked=False: self.run(use_existing=True))
+        self._follow_run_button = _FollowEnabled(
+            self.run_button, self.existing_button, lambda: self.run_toggle.running
+        )
 
         self.dock_widget.elevation_status = self.status
         self.dock_widget.elevation_run_button = self.run_button
@@ -282,18 +316,98 @@ class ElevationAnalysisController(QtCore.QObject):
 
     def _choose_output_root(self):
         path = QtWidgets.QFileDialog.getExistingDirectory(
-            self.dock_widget, "표고·경사 결과 저장 폴더", self.output_dir_edit.text().strip()
+            self.dock_widget, "저장 폴더 (결과는 그 아래 ●표고경사)", self.output_dir_edit.text().strip()
         )
         if path:
             self.output_dir_edit.setText(os.path.normpath(path))
 
-    def _output_directory(self, analysis_name):
-        root = self.output_dir_edit.text().strip()
-        if not root:
-            root = os.path.join(project_home_or_desktop(), DEFAULT_OUTPUT_FOLDER_NAME)
-        output_directory = os.path.join(root, analysis_name)
-        os.makedirs(output_directory, exist_ok=True)
+    def _data_root(self):
+        return self.output_dir_edit.text().strip() or default_data_root()
+
+    def _output_directory(self, analysis_name, create=True):
+        output_directory = os.path.join(self._data_root(), DEFAULT_OUTPUT_FOLDER_NAME, analysis_name)
+        if create:
+            os.makedirs(output_directory, exist_ok=True)
         return output_directory
+
+    def _legacy_zip_folder(self, analysis_name):
+        return os.path.join(project_home_or_desktop(), LEGACY_OUTPUT_FOLDER_NAME, analysis_name)
+
+    def _choose_existing_zip(self, filename, analysis_name):
+        from . import download_registry as registry
+        from datetime import datetime
+
+        candidates = self._existing_zip_folders(filename, analysis_name)
+        if not candidates:
+            self.status.setText(f"받아 둔 수치지형도가 없습니다({filename}). [신규 다운로드 후 분석]을 누르세요.")
+            self.status.setStyleSheet("color: rgb(180, 45, 45);")
+            return None
+        if len(candidates) == 1:
+            return os.path.join(candidates[0], filename)
+        current = self._output_directory(analysis_name, create=False)
+        rows = []
+        for folder in candidates:
+            modified = datetime.fromtimestamp(os.path.getmtime(os.path.join(folder, filename)))
+            rows.append((folder, f"{filename} · 받은 날 {modified:%Y-%m-%d}"
+                                 + (" · 지금 결과 폴더" if folder == current else "")))
+        answer = registry.ask_reuse(
+            self.dock_widget, "받아 둔 수치지형도 고르기",
+            f"{analysis_name} 수치지형도를 받아 둔 폴더가 여럿입니다. 어느 것으로 분석할까요?\n"
+            "(결과는 지금 결과 폴더에 만듭니다)",
+            rows, allow_update=False, new_text=None,
+        )
+        if answer is None:
+            return None
+        return os.path.join(answer[1], filename)
+
+    def _existing_zip_folders(self, filename, analysis_name):
+        from . import download_registry as registry
+
+        def has_zip(folder):
+            return os.path.isfile(os.path.join(folder, filename))
+
+        current = self._output_directory(analysis_name, create=False)
+        candidates = [current] if has_zip(current) else []
+        candidates += registry.other_locations(
+            "수치지형도", filename, current, has_zip, extra=[self._legacy_zip_folder(analysis_name)]
+        )
+        return candidates
+
+    def _offer_existing_zip(self, filename, analysis_name):
+        from . import download_registry as registry
+        from datetime import datetime
+
+        def has_zip(folder):
+            return os.path.isfile(os.path.join(folder, filename))
+
+        current = self._output_directory(analysis_name, create=False)
+        candidates = [current] if has_zip(current) else []
+        candidates += registry.other_locations(
+            "수치지형도", filename, current, has_zip, extra=[self._legacy_zip_folder(analysis_name)]
+        )
+        if not candidates:
+            return "new"
+        rows = []
+        for folder in candidates:
+            modified = datetime.fromtimestamp(os.path.getmtime(os.path.join(folder, filename)))
+            rows.append((folder, f"{filename} · 받은 날 {modified:%Y-%m-%d}"
+                                 + (" · 지금 결과 폴더" if folder == current else "")))
+        answer = registry.ask_reuse(
+            self.dock_widget,
+            "받아 둔 수치지형도가 있습니다",
+            f"{analysis_name} 수치지형도를 이미 받은 폴더가 있습니다.\n"
+            "받아 둔 자료로 분석할까요, VWorld 에서 새로 받을까요?\n"
+            "(수치지형도는 기준일을 비교할 수 없어 받은 날을 보여 줍니다. 결과는 지금 결과 폴더에 만듭니다)",
+            rows,
+            allow_update=False,
+            new_text="새로 받기 (최신본)",
+        )
+        if answer is None:
+            return None
+        action, folder = answer
+        if action == registry.NEW:
+            return "new"
+        return os.path.join(folder, filename)
 
     def _on_contour_layer_changed(self, layer):
         self.contour_field_combo.setLayer(layer)
@@ -362,8 +476,7 @@ class ElevationAnalysisController(QtCore.QObject):
         self.district_combo.blockSignals(False)
 
     def _boundary_root(self):
-        root = self.output_dir_edit.text().strip()
-        return root or os.path.join(project_home_or_desktop(), DEFAULT_OUTPUT_FOLDER_NAME)
+        return self._data_root()
 
     @staticmethod
     def _boundary_codes(province_token, district_text):
@@ -375,7 +488,7 @@ class ElevationAnalysisController(QtCore.QObject):
         return district_codes(district_text, sido_names | {province_token}) if district_text else set()
 
     def _prepare_boundary(self, province_token, district_text):
-        from .boundary_file import boundary_folder, boundary_geojson_4326, build_city_boundary, latest_boundary_zip
+        from .boundary_file import boundary_folder, boundary_geojson_4326, build_city_boundary, find_boundary_zip
         from .continuous_theme_file import run_without_freezing
 
         codes = self._boundary_codes(province_token, district_text)
@@ -392,7 +505,7 @@ class ElevationAnalysisController(QtCore.QObject):
         )
         try:
             if not os.path.isfile(boundary_path):
-                zip_path = latest_boundary_zip(root)
+                zip_path = find_boundary_zip(root)
                 if zip_path is None:
                     self._download_boundary(root)
                     return None
@@ -413,10 +526,10 @@ class ElevationAnalysisController(QtCore.QObject):
         if not vworld_ready(self.iface, self.dock_widget, root):
             return
         job = boundary_job(root)
-        self.run_button.setEnabled(False)
+        self.run_toggle.set_running(True)
         self.status.setText("시군구 경계 자료(법정구역정보, 전국 약 120MB) 받는 중...")
         self.status.setStyleSheet("color: rgb(85, 93, 109);")
-        started = vworld_download_matching_file(
+        started = self._download_task = vworld_download_matching_file(
             self.dock_widget,
             job["dataset_id"],
             job["regex"],
@@ -427,12 +540,31 @@ class ElevationAnalysisController(QtCore.QObject):
             row_name=job["row_name"],
         )
         if not started:
-            self.run_button.setEnabled(True)
+            self.run_toggle.set_running(False)
+
+    def cancel_download(self):
+        self.status.setText("취소 중... 받던 파일을 멈추고 있습니다.")
+        self.status.setStyleSheet("color: rgb(180, 45, 45);")
+        cancel_download_task(self._download_task)
+
+    def _on_download_stopped(self, _error_text, cancelled):
+        self.run_toggle.set_running(False)
+        if cancelled:
+            self.progress.setValue(0)
+            self.status.setText("다운로드를 취소했습니다.")
+            self.status.setStyleSheet("color: rgb(180, 45, 45);")
 
     def _on_boundary_downloaded(self, result):
-        self.run_button.setEnabled(True)
+        self.run_toggle.set_running(False)
+        if result.get("status") == "cancelled":
+            self.progress.setValue(0)
+            self.status.setText("시군구 경계 자료 다운로드를 취소했습니다.")
+            self.status.setStyleSheet("color: rgb(180, 45, 45);")
+            return
         if result.get("status") in ("downloaded", "skipped"):
-            QtCore.QTimer.singleShot(0, self.run)
+            from .boundary_file import remember_boundary_zip
+            remember_boundary_zip(result.get("path"))
+            QtCore.QTimer.singleShot(0, lambda: self.run(use_existing=self._use_existing))
         else:
             self._show_failure(RuntimeError(
                 f"시군구 경계(법정구역정보) 받기 실패: {result.get('error') or result.get('status')}"
@@ -548,7 +680,8 @@ class ElevationAnalysisController(QtCore.QObject):
         finally:
             self.center_location_button.setEnabled(True)
 
-    def run(self):
+    def run(self, use_existing=False):
+        self._use_existing = use_existing
         province_token = self.province_combo.currentData()
         district_text = self.district_combo.currentText().strip()
         contour_layer = self.contour_layer_combo.currentLayer()
@@ -597,36 +730,57 @@ class ElevationAnalysisController(QtCore.QObject):
 
         filename = self._vworld_filename(province_token, district_text)
         analysis_name = os.path.splitext(filename)[0].replace("2MAP5000_SHP_", "")
+        if use_existing:
+            existing_zip = self._choose_existing_zip(filename, analysis_name)
+            if existing_zip is None:
+                return
+        else:
+            existing_zip = "new"
         try:
             output_directory = self._output_directory(analysis_name)
         except OSError as error:
             self._show_failure(RuntimeError(f"저장 폴더를 만들 수 없습니다: {error}"))
             return
+        analysis_args = (
+            analysis_name,
+            float(self.pixel_size.value()),
+            float(self.contour_interval.value()),
+            target_crs_authid,
+            boundary_geometry_json,
+            make_elevation,
+            make_slope,
+            slope_interval,
+        )
+        if existing_zip != "new":
+            from . import download_registry as registry
+            registry.remember("수치지형도", filename, os.path.dirname(existing_zip))
+            self.run_button.setEnabled(False)
+            self.progress.setValue(5)
+            self._process_download(existing_zip, *analysis_args, output_directory=output_directory)
+            return
 
-        self.run_button.setEnabled(False)
+        self.run_toggle.set_running(True)
         self.progress.setValue(5)
         self.status.setText(f"백그라운드에서 {filename} 찾는 중...")
         self.status.setStyleSheet("color: rgb(85, 93, 109);")
         QtWidgets.QApplication.processEvents()
 
-        started = vworld_download_named_file(
+        started = self._download_task = vworld_download_named_file(
             self.dock_widget,
             filename,
             output_directory,
-            lambda zip_path: self._process_download(
-                zip_path,
-                analysis_name,
-                float(self.pixel_size.value()),
-                float(self.contour_interval.value()),
-                target_crs_authid,
-                boundary_geometry_json,
-                make_elevation,
-                make_slope,
-                slope_interval,
-            ),
+            lambda zip_path: self._on_named_zip_downloaded(zip_path, filename, analysis_args),
+            failed_callback=self._on_download_stopped,
         )
         if not started:
-            self.run_button.setEnabled(True)
+            self.run_toggle.set_running(False)
+
+    def _on_named_zip_downloaded(self, zip_path, filename, analysis_args):
+        from . import download_registry as registry
+        self.run_toggle.set_running(False)
+        self.run_button.setEnabled(False)
+        registry.remember("수치지형도", filename, os.path.dirname(zip_path))
+        return self._process_download(zip_path, *analysis_args)
 
     def _run_with_contour_layer(
         self,
@@ -786,10 +940,11 @@ class ElevationAnalysisController(QtCore.QObject):
         make_elevation=True,
         make_slope=True,
         slope_interval=5.0,
+        output_directory=None,
     ):
         try:
             self._set_status(20, "ZIP 안전 검사 및 압축 해제 중...")
-            output_directory = os.path.dirname(zip_path)
+            output_directory = output_directory or os.path.dirname(zip_path)
             extracted_directory = os.path.join(output_directory, "수치지형도_SHP")
             self._extract_zip_safely(zip_path, extracted_directory)
 

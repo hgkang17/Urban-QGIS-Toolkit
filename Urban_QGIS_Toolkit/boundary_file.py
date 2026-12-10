@@ -9,7 +9,12 @@ BOUNDARY_LIST_URL = (
     "https://www.vworld.kr/dtmk/dtmk_ntads_s002.do?svcCde=NA&dsId=21"
     "&fileGbnCd=AL&formatSelect=SHP&datPageSize=100&datPageIndex={}"
 )
-_ZIP_REGEX = re.compile(r"법정구역정보\((\d{2}\.\d{2}\.\d{2})\)\.zip$")
+_ZIP_REGEX = re.compile(r"법정구역정보\((\d{6}|\d{2}\.\d{2}\.\d{2})\)\.zip$")
+
+
+def _day(text):
+    match = _ZIP_REGEX.search(text)
+    return re.sub(r"\D", "", match.group(1) if match else text)
 
 
 def boundary_folder(root):
@@ -23,7 +28,7 @@ def boundary_row_name(row_text):
 
 
 def boundary_save_name(_filename, base_date):
-    short = base_date[2:].replace("-", ".") if base_date else "날짜없음"
+    short = base_date[2:].replace("-", "") if base_date else "날짜없음"
     return f"{BOUNDARY_LABEL}({short}).zip"
 
 
@@ -36,7 +41,41 @@ def latest_boundary_zip(root):
         match = _ZIP_REGEX.fullmatch(name)
         if match:
             found.append((match.group(1), os.path.join(folder, name)))
-    return max(found)[1] if found else None
+    return max(found, key=lambda item: _day(item[0]))[1] if found else None
+
+
+REGISTRY_KIND = "법정구역정보"
+REGISTRY_KEY = "전국"
+
+
+def _legacy_boundary_roots():
+    from .elevation_analysis_file import LEGACY_OUTPUT_FOLDER_NAME, project_home_or_desktop
+
+    home = project_home_or_desktop()
+    return [home, os.path.join(home, LEGACY_OUTPUT_FOLDER_NAME)]
+
+
+def find_boundary_zip(root):
+    from . import download_registry as registry
+
+    paths = [latest_boundary_zip(root)]
+    for other in registry.other_locations(
+        REGISTRY_KIND, REGISTRY_KEY, root, lambda loc: latest_boundary_zip(loc) is not None,
+        extra=_legacy_boundary_roots(),
+    ):
+        paths.append(latest_boundary_zip(other))
+    found = [(_day(os.path.basename(path)), path) for path in paths if path]
+    if not found:
+        return None
+    newest = max(day for day, _path in found)
+    return next(path for day, path in found if day == newest)
+
+
+def remember_boundary_zip(zip_path):
+    from . import download_registry as registry
+
+    if zip_path:
+        registry.remember(REGISTRY_KIND, REGISTRY_KEY, os.path.dirname(os.path.dirname(zip_path)))
 
 
 def boundary_job(root):

@@ -153,6 +153,83 @@ def _save_layer_as_shp(vlayer, layer_name):
         return None
 
 
+API_LAYER_PROPERTY = "k_auto/vworld_2d_item"
+
+
+def find_api_layer(target_value):
+    project = QgsProject.instance()
+    root = project.layerTreeRoot()
+    for layer in project.mapLayers().values():
+        if (layer.customProperty(API_LAYER_PROPERTY) == target_value
+                and layer.isValid() and root.findLayer(layer.id()) is not None):
+            return layer
+    return None
+
+
+def _feature_key(feature, id_index):
+    if id_index >= 0:
+        value = feature.attributes()[id_index]
+        if value not in (None, ""):
+            return str(value)
+    point = feature.geometry().pointOnSurface().asPoint() if feature.hasGeometry() else None
+    where = (round(point.x(), 1), round(point.y(), 1)) if point else None
+    return (tuple(str(value) for value in feature.attributes()), where)
+
+
+def merge_into_api_layer(existing, new_layer):
+    existing_id = existing.fields().indexFromName("id")
+    known = {_feature_key(feature, existing_id) for feature in existing.getFeatures()}
+
+    transform = None
+    if new_layer.crs() != existing.crs():
+        transform = QgsCoordinateTransform(new_layer.crs(), existing.crs(), QgsProject.instance())
+
+    target_fields = existing.fields()
+    field_map = []
+    for index, field in enumerate(new_layer.fields()):
+        target = target_fields.indexFromName(field.name())
+        if target < 0:
+            target = target_fields.indexFromName(field.name()[:10])
+        if target >= 0:
+            field_map.append((index, target))
+
+    new_id = new_layer.fields().indexFromName("id")
+    to_add = []
+    for feature in new_layer.getFeatures():
+        geometry = feature.geometry()
+        if transform is not None:
+            geometry.transform(transform)
+        copy = QgsFeature(target_fields)
+        copy.setGeometry(geometry)
+        values = feature.attributes()
+        for source, target in field_map:
+            copy.setAttribute(target, values[source])
+        key = _feature_key(copy, existing_id) if new_id < 0 else _feature_key(feature, new_id)
+        if key in known:
+            continue
+        known.add(key)
+        to_add.append(copy)
+
+    if to_add:
+        existing.dataProvider().addFeatures(to_add)
+        existing.updateExtents()
+        _add_missing_categories(existing, new_layer)
+        existing.triggerRepaint()
+    return len(to_add)
+
+
+def _add_missing_categories(existing, new_layer):
+    old_renderer = existing.renderer()
+    new_renderer = new_layer.renderer()
+    if not (isinstance(old_renderer, QgsCategorizedSymbolRenderer)
+            and isinstance(new_renderer, QgsCategorizedSymbolRenderer)):
+        return
+    have = {category.value() for category in old_renderer.categories()}
+    for category in new_renderer.categories():
+        if category.value() not in have:
+            old_renderer.addCategory(QgsRendererCategory(category.value(), category.symbol().clone(), category.label()))
+
+
 def show_map_Vworld_2Dapi(iface, target_value, ms,show_warning=True, add_to_API=True):
     vworld_key = ""
     if hasattr(ms, 'input_API') and ms.input_API:
@@ -293,11 +370,10 @@ def show_map_Vworld_2Dapi(iface, target_value, ms,show_warning=True, add_to_API=
         dp.addFeatures(features_to_add)
 
 
-    if vlayer.isValid():
-                QgsProject.instance().addMapLayer(vlayer, add_to_API)
-                print(f"[OK] \"{target_value}\" 레이어가 지도에 추가되었습니다.")
-    else:
+    if not vlayer.isValid():
                 print("[ERROR] 레이어를 생성할 수 없습니다.")
+                return None
+    vlayer.setCustomProperty(API_LAYER_PROPERTY, target_value)
 
 
     dosi_field = "uname"
@@ -505,11 +581,28 @@ def show_map_Vworld_2Dapi(iface, target_value, ms,show_warning=True, add_to_API=
                 iface.mapCanvas().refresh()
     apply_full_labeling()
 
+    existing = find_api_layer(target_value)
+    if existing is not None:
+        added = merge_into_api_layer(existing, vlayer)
+        iface.layerTreeView().refreshLayerSymbology(existing.id())
+        if added:
+            message = f"\"{target_value}\" 기존 레이어에 새 도형 {added:,}개를 합쳤습니다(겹친 {loaded_count - added:,}개는 건너뜀)."
+        else:
+            message = f"\"{target_value}\" 새로 추가된 도형이 없습니다(이미 불러온 범위)."
+        print(f"[OK] {message}")
+        if show_warning:
+            iface.messageBar().pushInfo("Vworld API", message)
+        return existing
+
+    QgsProject.instance().addMapLayer(vlayer, add_to_API)
+    print(f"[OK] \"{target_value}\" 레이어가 지도에 추가되었습니다.")
+
     if hasattr(ms, 'cb_Temporary_api') and ms.cb_Temporary_api.isChecked():
         shp_path = _save_layer_as_shp(vlayer, target_value)
         if shp_path:
             saved_layer = QgsVectorLayer(shp_path, target_value, "ogr")
             if saved_layer.isValid():
+                saved_layer.setCustomProperty(API_LAYER_PROPERTY, target_value)
                 saved_layer.setRenderer(vlayer.renderer().clone())
                 if vlayer.labeling():
                     saved_layer.setLabeling(vlayer.labeling().clone())

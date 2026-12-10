@@ -39,6 +39,7 @@ from .WFS_api_file import (
 from .dict_DB import tree_structure, group_data, wfs_tree_structure
 from .Vworld_sate_file import load_vworld_satellite
 from .zoom_file import activate_drag_zoom
+from .city_zoom_file import show_city_menu
 from .SymBol_CopyPaste_file import copy_symbol, paste_symbol
 from .Symbol_tools_file import clear_symbol, clear_symbol_fill_this, clear_symbol_outline_this, fill_symbol_del,outline_symbol_del, open_symbol_color_dialog, set_white_outline, set_red_dashdotdot_outline
 from .select_layer_file import isolate_selected_layers, restore_previous_visibility, move_selected_to_top
@@ -54,8 +55,14 @@ from .jibun_export_file import setup_spatial_tools_tab
 from .continuous_theme_file import setup_continuous_theme_tab
 from .farm_forest_file import setup_farm_forest_tab
 from .ecology_file import setup_ecology_tab
-from .wheel_guard import block_combo_wheel
-from .main_tab_buttons import setup_main_tab_buttons
+from .river_road_file import setup_river_tab, setup_road_tab
+from .topo_map_file import setup_topo_map_tab
+from .ecvam_file import setup_ecvam
+from .building_register_file import setup_building_register_tab
+from .building_classify_file import setup_building_classify
+from .region_search import install_region_search
+from .wheel_guard import block_combo_wheel, use_styled_combo_items
+from .main_tab_buttons import setup_main_tab_buttons, fit_tab_heights
 from .vworld_favorites import VWorldFavorites
 
 
@@ -101,7 +108,16 @@ class GuiDockWidget(QDockWidget):
         self.continuous_theme_controller = setup_continuous_theme_tab(self.iface, self)
         self.farm_forest_controller = setup_farm_forest_tab(self.iface, self)
         self.ecology_controller = setup_ecology_tab(self.iface, self)
+        self.river_controller = setup_river_tab(self.iface, self)
+        self.road_controller = setup_road_tab(self.iface, self)
+        self.topo_map_controller = setup_topo_map_tab(self.iface, self)
+        self.ecvam_controller = setup_ecvam(self.iface, self)
+        self.building_register_controller = setup_building_register_tab(self.iface, self)
+        self.building_classify_controller = setup_building_classify(self.iface, self)
+        self.region_searches = install_region_search(self)
+        self.tab_height_fitter = fit_tab_heights(self)
         self.combo_wheel_guard = block_combo_wheel(self)
+        use_styled_combo_items(self)
 
         self.vworld_browser = None
         self.vworld_login_browser = None
@@ -132,6 +148,7 @@ class GuiDockWidget(QDockWidget):
             return button
 
         self.btn_zoom.clicked.connect(lambda: activate_drag_zoom(self.iface))
+        self.btn_city_zoom.clicked.connect(lambda: show_city_menu(self, self.iface, self.btn_city_zoom))
         self.btn_jpg_export.clicked.connect(lambda: export_canvas_to_jpg(self.iface, self))
         self.btn_select_layer.clicked.connect(lambda: isolate_selected_layers(self.iface, self))
         self.btn_select_layer_up.clicked.connect(lambda: move_selected_to_top(self.iface, self))
@@ -453,7 +470,7 @@ class GuiDockWidget(QDockWidget):
             for data_key, group in category_groups:
                 for layer_name in group_data[data_key]:
                     layer = show_map_Vworld_2Dapi(self.iface, layer_name, self, show_warning=False, add_to_API=False)
-                    if layer:
+                    if layer and root.findLayer(layer.id()) is None:
                         group.addLayer(layer)
                     QtWidgets.QApplication.processEvents()
 
@@ -474,7 +491,7 @@ class GuiDockWidget(QDockWidget):
             target_group_name = item.parent().text() if item.parent() else None
 
             layer = show_map_Vworld_2Dapi(self.iface, item.text(), self, add_to_API=False)
-            if layer:
+            if layer and root.findLayer(layer.id()) is None:
                if target_group_name :
                     if target_group_name in standalone_categories:
                         grou_name = get_or_create_group(root, target_group_name)

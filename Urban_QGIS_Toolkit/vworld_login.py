@@ -524,11 +524,34 @@ def vworld_backend_search(
         print(f"[ERROR] 루프 예외: {e}")
 
 
+def cancel_download_task(task):
+    if isinstance(task, asyncio.Task) and not task.done():
+        task.cancel()
+        return True
+    return False
+
+
+def _stop_listening_downloads(page, handler):
+    try:
+        page.remove_listener("download", handler)
+    except Exception:
+        pass
+
+
+async def _cancel_browser_downloads(downloads):
+    for download in downloads:
+        try:
+            await download.cancel()
+        except Exception as error:
+            print(f"[WARN] 크롬 다운로드 취소 실패: {error}")
+
+
 def vworld_download_named_file(
     dock_widget,
     filename,
     output_directory,
     completed_callback=None,
+    failed_callback=None,
 ):
     if not getattr(dock_widget, "vworld_context", None):
         QtWidgets.QMessageBox.warning(
@@ -546,7 +569,11 @@ def vworld_download_named_file(
     output_directory = os.path.abspath(output_directory)
     os.makedirs(output_directory, exist_ok=True)
 
+    started_downloads = []
+    on_download = started_downloads.append
+
     async def _download_in_background():
+        page = None
         try:
             context = getattr(dock_widget, "vworld_login_context", None)
             page = getattr(dock_widget, "vworld_login_page", None)
@@ -641,6 +668,7 @@ def vworld_download_named_file(
                     files_before[existing_name] = (stat.st_mtime_ns, stat.st_size)
             target_path = _unique_download_path(output_directory, filename)
 
+            page.on("download", on_download)
             async with page.expect_download(timeout=120000) as download_info:
                 if file_size_kb > 512000:
                     checkbox = target_item.locator("input[name='chkDs']")
@@ -679,10 +707,31 @@ def vworld_download_named_file(
                 dock_widget.Vworld_status.setStyleSheet(
                     "color: blue; font-weight: bold;"
                 )
+            if page is not None:
+                _stop_listening_downloads(page, on_download)
             if completed_callback is not None:
                 completed_callback(target_path)
 
+        except asyncio.CancelledError:
+            await _cancel_browser_downloads(started_downloads)
+            if page is not None:
+                _stop_listening_downloads(page, on_download)
+            print(f"[취소] VWorld 지정 파일 다운로드 취소: {filename}")
+            status_label = getattr(dock_widget, "elevation_status", None)
+            if status_label is not None:
+                status_label.setText("다운로드를 취소했습니다.")
+                status_label.setStyleSheet("color: rgb(180, 45, 45);")
+            run_button = getattr(dock_widget, "elevation_run_button", None)
+            if run_button is not None:
+                run_button.setEnabled(True)
+            if failed_callback is not None:
+                failed_callback("취소", True)
+
         except Exception as error:
+            if page is not None:
+                _stop_listening_downloads(page, on_download)
+            if failed_callback is not None:
+                failed_callback(str(error), False)
             print(f"[ERROR] VWorld 지정 파일 다운로드 실패: {error}")
             if hasattr(dock_widget, "Vworld_status"):
                 dock_widget.Vworld_status.setText("표고 자료 다운로드 실패")
@@ -699,7 +748,17 @@ def vworld_download_named_file(
 
     try:
         loop = asyncio.get_event_loop()
-        loop.create_task(_download_in_background())
+        task = loop.create_task(_download_in_background())
+
+        def _cancelled_before_start(done_task):
+            if done_task.cancelled():
+                print(f"[취소] VWorld 지정 파일 다운로드 취소(시작 전): {filename}")
+                run_button = getattr(dock_widget, "elevation_run_button", None)
+                if run_button is not None:
+                    run_button.setEnabled(True)
+                if failed_callback is not None:
+                    failed_callback("취소", True)
+        task.add_done_callback(_cancelled_before_start)
         if not loop.is_running():
             _ensure_playwright_event_pump(dock_widget, loop)
     except Exception as error:
@@ -711,7 +770,176 @@ def vworld_download_named_file(
         run_button = getattr(dock_widget, "elevation_run_button", None)
         if run_button is not None:
             run_button.setEnabled(True)
-    return True
+        if failed_callback is not None:
+            failed_callback(str(error), False)
+        return False
+    return task
+
+
+_LIST_CACHE = {}
+_LIST_CACHE_SECONDS = 60
+_LIST_ROW_REGEX = re.compile(r"<li\b[^>]*>(.*?)</li>", re.S)
+_DOWNLOAD_ARGS_REGEX = re.compile(r"listFnc\.download\(\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'(\d+)'")
+_HTTP_DOWNLOAD_URL = "https://www.vworld.kr/dtmk/downloadResourceFile.do"
+_HTTP_DOWNLOAD_MAX_KB = 512000
+
+
+def _fetch_list_page_html(url):
+    import urllib.request
+
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return response.read().decode("utf-8", errors="replace")
+
+
+def _http_list_items(url):
+    import html as html_module
+    import time
+
+    cached = _LIST_CACHE.get(url)
+    if cached and time.time() - cached[0] < _LIST_CACHE_SECONDS:
+        return cached[1]
+    source = _fetch_list_page_html(url)
+    source = re.sub(r"<!--.*?-->", "", source, flags=re.S)
+    items = []
+    for inner in _LIST_ROW_REGEX.findall(source):
+        if "chkDs" not in inner:
+            continue
+        text = html_module.unescape(re.sub(r"<[^>]+>", " ", inner))
+        args_match = _DOWNLOAD_ARGS_REGEX.search(inner)
+        args = (args_match.group(1), args_match.group(2), int(args_match.group(3))) if args_match else None
+        items.append((re.sub(r"\s+", " ", text).strip(), args))
+    _LIST_CACHE[url] = (time.time(), items)
+    return items
+
+
+def _http_list_rows(url):
+    return [text for text, _args in _http_list_items(url)]
+
+
+def _match_list_rows(texts, page_number, pattern, row_name, candidates, extras=None, infos=None):
+    file_rows = 0
+    for index, text in enumerate(texts):
+        if row_name is not None:
+            name = row_name(text)
+            file_rows += 1
+            if not name:
+                continue
+        else:
+            name_match = re.search(r"([0-9A-Za-z_가-힣().\-]+\.zip)", text)
+            if not name_match:
+                continue
+            file_rows += 1
+            name = name_match.group(1)
+        if not pattern.fullmatch(name):
+            continue
+        date_match = (re.search(r"갱신일\s*(\d{4}-\d{2}-\d{2})", text)
+                      or re.search(r"기준일\s*(\d{4}-\d{2}(?:-\d{2})?)", text)
+                      or re.search(r"갱신일\s*(\d{4}-\d{2})", text))
+        base_date = date_match.group(1) if date_match else ""
+        candidates.append((base_date, name, page_number))
+        if extras is not None and infos is not None:
+            infos[(base_date, name, page_number)] = extras[index]
+    return file_rows
+
+
+def _http_find_candidates(detail_url, max_pages, pattern, row_name):
+    candidates = []
+    infos = {}
+    total_rows = 0
+    for page_number in range(1, max_pages + 1):
+        items = _http_list_items(detail_url.format(page_number))
+        file_rows = _match_list_rows(
+            [text for text, _args in items], page_number, pattern, row_name, candidates,
+            extras=[args for _text, args in items], infos=infos,
+        )
+        total_rows += file_rows
+        if file_rows < 100:
+            break
+    return (candidates, infos) if total_rows else None
+
+
+class _HttpDownloadCancelled(Exception):
+    pass
+
+def _http_download_file(url, cookie_header, target_path, cancel_event):
+    import urllib.request
+    import zipfile
+
+    part_path = target_path + ".part"
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0",
+        "Cookie": cookie_header,
+        "Referer": "https://www.vworld.kr/dtmk/dtmk_ntads_s002.do",
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response, open(part_path, "wb") as output:
+            while True:
+                if cancel_event.is_set():
+                    raise _HttpDownloadCancelled()
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                output.write(chunk)
+        if not zipfile.is_zipfile(part_path):
+            raise RuntimeError("zip 이 아닌 응답(로그인이 풀렸거나 받을 수 없는 파일)")
+        os.replace(part_path, target_path)
+    finally:
+        if os.path.exists(part_path):
+            os.remove(part_path)
+
+
+async def _vworld_cookie_header(dock_widget):
+    for name in ("vworld_login_context", "vworld_context"):
+        context = getattr(dock_widget, name, None)
+        if context is None:
+            continue
+        try:
+            cookies = await context.cookies("https://www.vworld.kr")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            continue
+        if cookies:
+            return "; ".join(f"{cookie['name']}={cookie['value']}" for cookie in cookies)
+    return ""
+
+
+def legacy_dated_file(path):
+    folder, name = os.path.split(path)
+    match = re.search(r"\((\d{2})(\d{2})(\d{2})?\)(\.[^.()]*)?$", name)
+    if not match:
+        return None
+    year, month, day, extension = match.group(1), match.group(2), match.group(3), match.group(4) or ""
+    head = name[:match.start()]
+    olds = ([f"{year}.{month}.{day}"] if day else []) + [f"{year}.{month}"]
+    for old in olds:
+        candidate = os.path.join(folder, f"{head}({old}){extension}")
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def rename_legacy_dated(old_path, new_path):
+    try:
+        os.replace(old_path, new_path)
+    except OSError as error:
+        print(f"[VWorld] 예전 이름 파일 이름 바꾸기 실패(그대로 씀): {old_path} · {error}")
+        return old_path
+    old_folder, new_folder = os.path.splitext(old_path)[0], os.path.splitext(new_path)[0]
+    if os.path.isdir(old_folder) and not os.path.exists(new_folder):
+        old_stem, new_stem = os.path.basename(old_folder), os.path.basename(new_folder)
+        try:
+            for current_root, _dirs, filenames in os.walk(old_folder):
+                for filename in filenames:
+                    if filename.startswith(old_stem):
+                        os.replace(os.path.join(current_root, filename),
+                                   os.path.join(current_root, new_stem + filename[len(old_stem):]))
+            os.replace(old_folder, new_folder)
+        except OSError as error:
+            print(f"[VWorld] 풀어 둔 폴더 이름 바꾸기 실패(새 이름으로 다시 풂): {old_folder} · {error}")
+    print(f"[VWorld] 파일명 날짜를 일까지로 바꿈: {os.path.basename(old_path)} → {os.path.basename(new_path)}")
+    return new_path
 
 
 def vworld_download_matching_file(
@@ -746,8 +974,75 @@ def vworld_download_matching_file(
             "&svcCde=MK&datPageIndex={}"
         )
 
+    started_downloads = []
+    on_download = started_downloads.append
+
+    def _decide(candidates):
+        if not candidates:
+            report(status="not_found")
+            return None
+        base_date, filename, page_number = max(candidates)
+        if check_only:
+            report(status="available", filename=filename, base_date=base_date)
+            return None
+        save_name = save_name_builder(filename, base_date) if save_name_builder else filename
+        target_path = os.path.join(output_directory, save_name)
+        existing = target_path if os.path.isfile(target_path) else legacy_dated_file(target_path)
+        if skip_existing and existing and existing != target_path:
+            existing = rename_legacy_dated(existing, target_path)
+        if skip_existing and existing:
+            report(status="skipped", path=existing, filename=filename, base_date=base_date)
+            return None
+        return base_date, filename, page_number, target_path
+
     async def _download_matching():
+        page = None
         try:
+            loop = asyncio.get_event_loop()
+            candidates = None
+            try:
+                found = await loop.run_in_executor(
+                    None, _http_find_candidates, detail_url, max_pages, pattern, row_name
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as http_error:
+                found = None
+                print(f"[WARN] VWorld 목록 빠른 조회 실패, 크롬으로 다시 봅니다: {http_error}")
+            if found is not None:
+                candidates, download_infos = found
+                chosen = _decide(candidates)
+                if chosen is None:
+                    return
+
+                base_date, filename, page_number, target_path = chosen
+                download_args = download_infos.get((base_date, filename, page_number))
+                if download_args and download_args[2] <= _HTTP_DOWNLOAD_MAX_KB:
+                    import threading
+
+                    ds_id, file_no, _size_kb = download_args
+                    file_url = f"{_HTTP_DOWNLOAD_URL}?ds_id={ds_id}&fileNo={file_no}"
+                    cancel_event = threading.Event()
+                    http_done = False
+                    try:
+                        cookie_header = await _vworld_cookie_header(dock_widget)
+                        if not cookie_header:
+                            raise RuntimeError("로그인 쿠키 없음")
+                        os.makedirs(output_directory, exist_ok=True)
+                        await loop.run_in_executor(
+                            None, _http_download_file, file_url, cookie_header, target_path, cancel_event
+                        )
+                        http_done = True
+                    except asyncio.CancelledError:
+                        cancel_event.set()
+                        raise
+                    except Exception as http_error:
+                        print(f"[WARN] VWorld HTTP 다운로드 실패, 크롬으로 다시 받습니다: {http_error}")
+                    if http_done:
+                        print(f"[OK] VWorld 다운로드 완료(HTTP): {target_path}")
+                        report(status="downloaded", path=target_path, filename=filename, base_date=base_date)
+                        return
+
             context = getattr(dock_widget, "vworld_login_context", None)
             page = getattr(dock_widget, "vworld_login_page", None)
             if context is not None:
@@ -786,54 +1081,25 @@ def vworld_download_matching_file(
             except Exception as cdp_error:
                 print(f"[WARN] 백그라운드 Chrome 다운로드 경로 설정 실패: {cdp_error}")
 
-            candidates = []
-            for page_number in range(1, max_pages + 1):
-                await page.goto(detail_url.format(page_number), wait_until="domcontentloaded")
-                try:
-                    await page.wait_for_selector(
-                        "article article ul > li", state="attached", timeout=15000
+            if candidates is None:
+                candidates = []
+                for page_number in range(1, max_pages + 1):
+                    await page.goto(detail_url.format(page_number), wait_until="domcontentloaded")
+                    try:
+                        await page.wait_for_selector(
+                            "article article ul > li", state="attached", timeout=15000
+                        )
+                    except Exception:
+                        break
+                    texts = await page.locator("article article ul > li").evaluate_all(
+                        "els => els.map(e => e.innerText)"
                     )
-                except Exception:
-                    break
-                texts = await page.locator("article article ul > li").evaluate_all(
-                    "els => els.map(e => e.innerText)"
-                )
-                file_rows = 0
-                for text in texts:
-                    if row_name is not None:
-                        name = row_name(text)
-                        file_rows += 1
-                        if not name:
-                            continue
-                    else:
-                        name_match = re.search(r"([0-9A-Za-z_가-힣().\-]+\.zip)", text)
-                        if not name_match:
-                            continue
-                        file_rows += 1
-                        name = name_match.group(1)
-                    if not pattern.fullmatch(name):
-                        continue
-                    date_match = re.search(r"기준일\s*(\d{4}-\d{2}(?:-\d{2})?)", text)
-                    if not date_match:
-                        date_match = re.search(r"갱신일\s*(\d{4}-\d{2}(?:-\d{2})?)", text)
-                    base_date = date_match.group(1) if date_match else ""
-                    candidates.append((base_date, name, page_number))
-                if file_rows < 100:
-                    break
-
-            if not candidates:
-                report(status="not_found")
-                return
-
-            base_date, filename, page_number = max(candidates)
-            if check_only:
-                report(status="available", filename=filename, base_date=base_date)
-                return
-            save_name = save_name_builder(filename, base_date) if save_name_builder else filename
-            target_path = os.path.join(output_directory, save_name)
-            if skip_existing and os.path.isfile(target_path):
-                report(status="skipped", path=target_path, filename=filename, base_date=base_date)
-                return
+                    if _match_list_rows(texts, page_number, pattern, row_name, candidates) < 100:
+                        break
+                chosen = _decide(candidates)
+                if chosen is None:
+                    return
+            base_date, filename, page_number, target_path = chosen
 
             await page.goto(detail_url.format(page_number), wait_until="domcontentloaded")
             await page.wait_for_selector("article article ul > li", state="attached", timeout=15000)
@@ -855,6 +1121,7 @@ def vworld_download_matching_file(
                     stat = os.stat(existing_path)
                     files_before[existing_name] = (stat.st_mtime_ns, stat.st_size)
 
+            page.on("download", on_download)
             async with page.expect_download(timeout=300000) as download_info:
                 if file_size_kb > 512000:
                     await target_item.locator("input[name='chkDs']").check(force=True)
@@ -883,17 +1150,25 @@ def vworld_download_matching_file(
 
             print(f"[OK] VWorld 다운로드 완료: {target_path}")
             report(status="downloaded", path=target_path, filename=filename, base_date=base_date)
+        except asyncio.CancelledError:
+            await _cancel_browser_downloads(started_downloads)
+            print(f"[취소] VWorld 자료 다운로드 취소({dataset_id})")
+            report(status="cancelled")
         except Exception as error:
             print(f"[ERROR] VWorld 자료 다운로드 실패({dataset_id}): {error}")
             report(status="failed", error=str(error))
+        finally:
+            if page is not None:
+                _stop_listening_downloads(page, on_download)
 
     try:
         loop = asyncio.get_event_loop()
-        loop.create_task(_download_matching())
+        task = loop.create_task(_download_matching())
+        task.add_done_callback(lambda done_task: report(status="cancelled") if done_task.cancelled() else None)
         if not loop.is_running():
             _ensure_playwright_event_pump(dock_widget, loop)
     except Exception as error:
         print(f"[ERROR] 백그라운드 다운로드 루프 예외: {error}")
         report(status="failed", error=str(error))
         return False
-    return True
+    return task
