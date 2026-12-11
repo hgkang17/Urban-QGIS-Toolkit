@@ -550,6 +550,16 @@ def sort_theme_layers(layers):
     return found
 
 
+def empty_theme_layer(name, legend):
+    from .farm_forest_file import apply_legend
+
+    layer = QgsVectorLayer(f"MultiPolygon?crs={WORK_CRS.authid()}&field=MNUM:string(40)", name, "memory")
+    if legend:
+        apply_legend(layer, legend)
+    layer.setCustomProperty("k_auto/zone_empty", True)
+    return layer
+
+
 def group_layers(group_name):
     group = QgsProject.instance().layerTreeRoot().findGroup(group_name)
     if group is None:
@@ -597,6 +607,7 @@ class ZoneAutoPipeline(QtCore.QObject):
         self._busy_tab = None
         self._posted = None
         self._download_task = None
+        self._ngii = None
 
     def api_key(self):
         edit = getattr(self.dock, "input_API", None)
@@ -836,9 +847,21 @@ class ZoneAutoPipeline(QtCore.QObject):
         return getattr(tools, "elevation_controller", None)
 
     def step_elevation(self):
+        from .elevation_analysis_file import SOURCE_NGII
+
         ctrl = self.elevation_controller()
         if ctrl is None:
             raise RuntimeError("표고경사 탭을 찾지 못했습니다")
+        source = getattr(ctrl, "source", lambda: None)()
+        print(f"[종합분석] 표고·경사 자료: {'국토지리정보원 수치지형도' if source == SOURCE_NGII else 'VWorld 수치지형도'}"
+              " (표고경사 탭 '자료 선택')")
+        if source == SOURCE_NGII:
+            self._step_elevation_ngii()
+        else:
+            self._step_elevation_vworld()
+
+    def _step_elevation_vworld(self):
+        ctrl = self.elevation_controller()
         self._elevation_zips = []
         self._elevation_missing = []
         for region in self.regions:
@@ -864,7 +887,7 @@ class ZoneAutoPipeline(QtCore.QObject):
             self._next()
             return
         if not self._elevation_missing:
-            self._build_elevation()
+            self._build_elevation_vworld()
             return
         from .vworld_login import vworld_download_named_file
 
@@ -901,7 +924,7 @@ class ZoneAutoPipeline(QtCore.QObject):
         self._download_task = None
         self._download_next_zip()
 
-    def _build_elevation(self):
+    def _build_elevation_vworld(self):
         from .zone_report_file import safe_name
 
         ctrl = self.elevation_controller()
@@ -911,14 +934,19 @@ class ZoneAutoPipeline(QtCore.QObject):
             return
         self.report(35, "수치지형도 압축 풀고 등고선 찾는 중...")
         contours = []
+        broken = []
         for zip_path in self._elevation_zips:
             extracted = os.path.join(os.path.dirname(zip_path), "수치지형도_SHP")
-            found = ctrl._find_contour_shapefiles(extracted) if os.path.isdir(extracted) else []
+            found = ctrl._find_contour_shapefiles(extracted) if ctrl._extracted_complete(extracted) else []
             if not found:
                 ctrl._background(ctrl._extract_zip_safely, zip_path, extracted)
                 found = ctrl._find_contour_shapefiles(extracted)
+            broken += ctrl._extract_skipped(extracted)
             contours += found
             QtWidgets.QApplication.processEvents()
+        if broken:
+            shown = ", ".join(os.path.splitext(name)[0] for name in broken[:5]) + (" 등" if len(broken) > 5 else "")
+            self.note("수치지형도 일부 도엽", f"VWorld 원본 ZIP 에서 깨진 도엽 {len(broken)}장 제외({shown})")
         if not contours:
             raise RuntimeError("수치지형도에서 등고선(F0010000)을 찾지 못했습니다")
 
@@ -926,9 +954,6 @@ class ZoneAutoPipeline(QtCore.QObject):
         os.makedirs(work, exist_ok=True)
         analysis_name = f"종합분석_{safe_name(self.zone_title)}"
         ctrl._remove_result_group(analysis_name)
-        boundary_path = os.path.join(work, "구역계.gpkg")
-        zone_json = json.loads(self.zone_4326.asJson())
-        boundary = ctrl._write_boundary_geometry(zone_json, WORK_CRS.authid(), boundary_path)
         margin = ogr.CreateGeometryFromWkt(QgsGeometry.fromRect(data_rect(self.view_5186)).asWkt())
         near = ctrl._background(ctrl._contours_near, contours, margin, WORK_CRS.authid())
         if not near:
@@ -937,6 +962,10 @@ class ZoneAutoPipeline(QtCore.QObject):
         QtWidgets.QApplication.processEvents()
         source_gpkg = os.path.join(work, "원본등고선.gpkg")
         ctrl._background(ctrl._merge_contours, near, source_gpkg, WORK_CRS.authid(), margin)
+        self._make_elevation_outputs(work, analysis_name, source_gpkg)
+
+    def _make_elevation_outputs(self, work, analysis_name, source_gpkg):
+        ctrl = self.elevation_controller()
         self.report(48, "TIN 표고·경사도 만드는 중...")
         QtWidgets.QApplication.processEvents()
         ctrl._build_elevation_outputs(
@@ -953,6 +982,154 @@ class ZoneAutoPipeline(QtCore.QObject):
             else:
                 self.note("표고" if key == "elevation" else "경사", "결과 래스터를 만들지 못했습니다(표고경사 탭 상태 글 참고)")
         self._next()
+
+
+    def topo_controller(self):
+        return getattr(self.dock, "topo_map_controller", None)
+
+    def _topo_folder(self):
+        from .elevation_analysis_file import NGII_SCALE, default_data_root
+        from .topo_map_file import TOP_FOLDER, scale_folder_name
+
+        topo = self.topo_controller()
+        root = topo._effective_root() if topo is not None else default_data_root()
+        return os.path.join(root, TOP_FOLDER, scale_folder_name(NGII_SCALE))
+
+    def _step_elevation_ngii(self):
+        from . import ngii_api
+        from .elevation_analysis_file import NGII_SCALE
+        from .topo_map_file import CRS_5179, find_sheets, have_sheet, read_index
+        from .zone_report_file import transformed
+
+        if self.elevation_controller() is None:
+            raise RuntimeError("표고경사 탭을 찾지 못했습니다")
+        area = transformed(QgsGeometry.fromRect(data_rect(self.view_5186)), WORK_CRS,
+                           QgsCoordinateReferenceSystem(CRS_5179))
+        self.report(None, "국토정보플랫폼 수치지형도(1:5,000) 도엽 찾는 중...")
+        items = self._threaded(find_sheets, [area], NGII_SCALE, self._cancel_event)
+        usable = [item for item in items if ngii_api.downloadable(item)]
+        if not usable:
+            raise RuntimeError("구역계 범위에 받을 수 있는 수치지형도(DXF) 도엽이 없습니다")
+        if len(usable) < len(items):
+            self.note("수치지형도 일부 도엽", f"DXF 가 없는 도엽 {len(items) - len(usable)}장 제외")
+        folder = self._topo_folder()
+        index = read_index(folder)
+        todo = [item for item in usable if not have_sheet(folder, index, item)]
+        self._ngii = {"folder": folder, "usable": usable, "todo": todo, "relogged": False}
+        print(f"[종합분석] 수치지형도 도엽 {len(usable)}장 (받아 둠 {len(usable) - len(todo)} · 새로 받을 것 {len(todo)})"
+              f" · {folder}")
+        if not todo:
+            self._build_elevation_ngii()
+            return
+        if not self._ngii_agreed(len(todo)):
+            self.note("표고·경사", "국토정보플랫폼 사용자 준수사항에 동의하지 않아 수치지형도를 받지 않았습니다")
+            self._next()
+            return
+        self._ngii_login_then(self._fetch_sheets)
+
+    def _ngii_agreed(self, count):
+        topo = self.topo_controller()
+        checkbox = getattr(topo, "agree_checkbox", None)
+        if checkbox is not None and checkbox.isChecked():
+            return True
+        answer = QtWidgets.QMessageBox.question(
+            self.dock, "국토정보플랫폼 수치지형도",
+            f"표고·경사 분석에 쓸 수치지형도(1:5,000) {count}장을 국토정보플랫폼에서 받습니다.\n\n"
+            "국토정보플랫폼 신청서의 '사용자 준수사항'에 동의합니까?\n"
+            "(동의하면 [수치지형도] 탭의 동의 칸도 체크해 둡니다)",
+        )
+        if answer != QtWidgets.QMessageBox.StandardButton.Yes:
+            return False
+        if checkbox is not None:
+            checkbox.setChecked(True)
+        return True
+
+    def _ngii_login_then(self, then):
+        from . import ngii_api
+        from .ngii_login import ngii_login
+
+        cookie = getattr(self.dock, "ngii_cookie", "")
+        if cookie and self._threaded(ngii_api.is_logged_in, cookie):
+            then()
+            return
+        self.report(None, "국토정보플랫폼 로그인 중... (설정 탭 아이디·비밀번호)")
+        state = {}
+
+        def done(ok, reason):
+            state.update(done=True, ok=ok, reason=reason)
+
+        ngii_login(self.dock, done, quiet=True)
+
+        def after():
+            ok = state["ok"] if state.get("done") else bool(getattr(self.dock, "ngii_cookie", ""))
+            if not ok:
+                self.note("표고·경사", state.get("reason") or "국토정보플랫폼 로그인 실패(설정 탭 아이디·비밀번호 확인)")
+                self._next()
+                return
+            then()
+
+        self._wait(lambda: state.get("done") or not getattr(self.dock, "_ngii_login_running", False), after)
+
+    def _fetch_sheets(self):
+        from . import ngii_api
+        from .topo_map_file import fetch_sheets, have_sheet, read_index
+
+        ngii = self._ngii
+        topo = self.topo_controller()
+        purpose = (topo.purpose_combo.currentData() if topo is not None else None) or "CAAAB00002"
+        total = len(ngii["todo"])
+        self.report(None, f"수치지형도 {total}장 받는 중... (국토정보플랫폼)")
+
+        def progress(_percent, text):
+            self._post(None, f"수치지형도: {text}")
+
+        try:
+            self._threaded(fetch_sheets, self._cancel_event, ngii["todo"], ngii["folder"], purpose,
+                           self.dock.ngii_cookie, progress)
+        except ngii_api.DownloadCancelled:
+            self._next()
+            return
+        except ngii_api.NgiiLoginRequired:
+            if ngii["relogged"]:
+                raise
+            ngii["relogged"] = True
+            index = read_index(ngii["folder"])
+            ngii["todo"] = [item for item in ngii["todo"] if not have_sheet(ngii["folder"], index, item)]
+            self.dock.ngii_cookie = ""
+            self._ngii_login_then(self._fetch_sheets)
+            return
+        self._build_elevation_ngii()
+
+    def _build_elevation_ngii(self):
+        from .topo_map_file import read_index
+        from .zone_report_file import safe_name
+
+        ctrl = self.elevation_controller()
+        ngii = self._ngii
+        index = read_index(ngii["folder"])
+        sheets, missing = [], []
+        for item in ngii["usable"]:
+            entry = index.get(str(item["num"]))
+            path = os.path.join(ngii["folder"], entry.get("file", "")) if entry else ""
+            if entry and os.path.isfile(path):
+                sheets.append((path, entry.get("crs") or "EPSG:5186"))
+            else:
+                missing.append(str(item["num"]))
+        if not sheets:
+            raise RuntimeError("받은 수치지형도 도엽이 없습니다")
+        if missing:
+            shown = ", ".join(missing[:5]) + (" 등" if len(missing) > 5 else "")
+            self.note("수치지형도 일부 도엽", f"받지 못한 도엽 {len(missing)}장 제외({shown})")
+
+        work = os.path.join(self.folder, "표고경사")
+        os.makedirs(work, exist_ok=True)
+        analysis_name = f"종합분석_{safe_name(self.zone_title)}"
+        ctrl._remove_result_group(analysis_name)
+        margin = ogr.CreateGeometryFromWkt(QgsGeometry.fromRect(data_rect(self.view_5186)).asWkt())
+        self.report(40, f"수치지형도 도엽 {len(sheets)}장에서 등고선 모으는 중...")
+        source_gpkg = os.path.join(work, "원본등고선.gpkg")
+        ctrl._background(ctrl._merge_dxf_contours, sheets, source_gpkg, WORK_CRS.authid(), margin, with_report=True)
+        self._make_elevation_outputs(work, analysis_name, source_gpkg)
 
     def tab_targets(self):
         targets = []
@@ -1081,15 +1258,40 @@ class ZoneAutoPipeline(QtCore.QObject):
 
     def _tab_finish(self):
         tab = self._tab
+        found = sort_theme_layers(tab["layers"])
+        names = {"farmland": "농지", "forest": "산지", "ecology": "생태자연도"}
+        empty = self._empty_area_jobs(tab["ctrl"], [names[key] for key in tab["keys"] if not found.get(key)])
         for name in ("_zone_override", "_area_override"):
             if hasattr(tab["ctrl"], name):
                 setattr(tab["ctrl"], name, None)
-        found = sort_theme_layers(tab["layers"])
-        names = {"farmland": "농지", "forest": "산지", "ecology": "생태자연도"}
         for key in tab["keys"]:
             if found.get(key):
                 self.sources[key] = [layer.clone() for layer in found[key]]
                 self.sources.setdefault("tab_layer_ids", []).extend(layer.id() for layer in found[key])
+            elif names[key] in empty:
+                self.sources[key] = [empty_theme_layer(names[key], empty[names[key]])]
             elif not any(title == tab["title"] for title, _reason in self.notes):
                 self.note(names[key], "불러온 레이어가 없습니다(해당 탭 상태 글 참고)")
         self._next()
+
+    @staticmethod
+    def _empty_area_jobs(ctrl, wanted_names):
+        if not wanted_names or getattr(ctrl, "_area_override", None) is None:
+            return {}
+        try:
+            jobs = ctrl.build_jobs(create=False)
+        except Exception as error:
+            print(f"[종합분석] 빈 자료 확인 실패: {error}")
+            return {}
+        empty = {}
+        for job in jobs:
+            area, folder = job.get("area"), job.get("area_folder")
+            if job.get("name") not in wanted_names or not area or not folder or not os.path.isdir(folder):
+                continue
+            tag = f"_{area['tag']}"
+            files = [os.path.splitext(name) for name in os.listdir(folder)]
+            has_shp = any(stem.endswith(tag) and ext.lower() == ".shp" for stem, ext in files)
+            has_empty = any(stem.endswith(tag) and ext == ".없음" for stem, ext in files)
+            if has_empty and not has_shp:
+                empty[job["name"]] = job.get("legend") or ()
+        return empty

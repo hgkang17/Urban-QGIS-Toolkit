@@ -107,6 +107,48 @@ def find_sheets(geometries, scale, cancel_event=None, depth_limit=5):
     return sorted(found.values(), key=lambda item: str(item["num"]))
 
 
+def fetch_sheets(cancel_event, todo, folder, purpose, cookie, progress=None):
+    progress = progress or (lambda _percent, _text: None)
+    birthday = ngii_api.request_birthday(cookie)
+    index = read_index(folder)
+    os.makedirs(folder, exist_ok=True)
+    done = []
+    total = len(todo)
+    for start in range(0, total, ngii_api.ORDER_BATCH):
+        batch = todo[start:start + ngii_api.ORDER_BATCH]
+        if cancel_event.is_set():
+            raise ngii_api.DownloadCancelled()
+        progress(int(start * 100 / total), f"신청 중... ({start + 1}~{start + len(batch)} / {total}장)")
+        unity_no, order_list = ngii_api.place_order(cookie, batch, purpose, birthday)
+        if order_list:
+            listed = ngii_api.order_files(unity_no, order_list)
+        else:
+            def waiting(ready, count, seconds, start=start):
+                progress(int(start * 100 / total),
+                         f"국토정보플랫폼이 자료를 준비하는 중... ({ready}/{count}장 준비됨 · {seconds}초)")
+
+            listed = ngii_api.wait_history_files(cookie, batch, cancel_event, waiting)
+        files = [f for f in listed if f["name"].lower().endswith(".dxf")]
+        by_num = {str(item["num"]): item for item in batch}
+        for file_info in files:
+            if cancel_event.is_set():
+                raise ngii_api.DownloadCancelled()
+            item = next((by_num[num] for num in by_num if f"_{num}_" in file_info["name"]), None)
+            progress(int(len(done) * 100 / total), f"받는 중... {len(done) + 1}/{total}장 · {file_info['name']}")
+            path = ngii_api.download_file(file_info, os.path.join(folder, file_info["name"]), cancel_event)
+            if item is None:
+                print(f"{TopoMapController.LOG_TAG} 신청 목록에 없는 파일: {file_info['name']}")
+                continue
+            entry = {
+                "name": item["name"], "gosi": item.get("gosiYer"), "make": item.get("makeYer"),
+                "file": file_info["name"], "bbox": sheet_bbox(item), "crs": detect_crs(path, item),
+            }
+            index[str(item["num"])] = entry
+            write_index(folder, index)
+            done.append(str(item["num"]))
+    return {"done": done}
+
+
 def simplified_wkt_geometry(geometry, max_chars=150000):
     tolerance = 2.0
     result = geometry
@@ -182,7 +224,7 @@ class TopoMapController(QtCore.QObject):
         self.load_checkbox = dock.cb_topo_load_qgis
         self.check_button = dock.btn_topo_check
         self.download_button = dock.btn_topo_download
-        self.load_button = dock.btn_topo_load
+        self.load_button = getattr(dock, "btn_topo_load", None)
         self.progress = dock.progress_topo
         self.status = dock.label_topo_status
 
@@ -219,7 +261,8 @@ class TopoMapController(QtCore.QObject):
 
         self.download_toggle = DownloadToggle(self.download_button, self.start_download, self.cancel)
         self.check_toggle = DownloadToggle(self.check_button, self.check_sheets, self.cancel, "확인")
-        self.load_button.clicked.connect(self.load_local)
+        if self.load_button is not None:
+            self.load_button.clicked.connect(self.load_local)
         self._wheel_guard = block_wheel(
             self, (self.province_combo, self.district_combo, self.scale_combo,
                    self.purpose_group_combo, self.purpose_combo, self.layer_combo),
@@ -381,9 +424,6 @@ class TopoMapController(QtCore.QObject):
         self._start("check")
 
     def start_download(self):
-        if not self.agree_checkbox.isChecked():
-            self._set_status("사용자 준수사항에 동의(체크)해야 받을 수 있습니다.", COLOR_WARN)
-            return
         if not self.purpose_combo.currentData():
             self._set_status("사용목적을 골라 주세요.", COLOR_WARN)
             return
@@ -448,51 +488,7 @@ class TopoMapController(QtCore.QObject):
         return {"items": items, "usable": usable, "todo": todo, "geometries": geometries}
 
     def _fetch_worker(self, cancel_event, todo, folder, purpose, cookie):
-        birthday = ngii_api.request_birthday(cookie)
-        index = read_index(folder)
-        os.makedirs(folder, exist_ok=True)
-        done = []
-        total = len(todo)
-        for start in range(0, total, ngii_api.ORDER_BATCH):
-            batch = todo[start:start + ngii_api.ORDER_BATCH]
-            if cancel_event.is_set():
-                raise ngii_api.DownloadCancelled()
-            self._bridge.progress.emit(
-                int(start * 100 / total), f"신청 중... ({start + 1}~{start + len(batch)} / {total}장)"
-            )
-            unity_no, order_list = ngii_api.place_order(cookie, batch, purpose, birthday)
-            if order_list:
-                listed = ngii_api.order_files(unity_no, order_list)
-            else:
-                def waiting(ready, count, seconds, start=start):
-                    self._bridge.progress.emit(
-                        int(start * 100 / total),
-                        f"국토정보플랫폼이 자료를 준비하는 중... ({ready}/{count}장 준비됨 · {seconds}초)",
-                    )
-
-                listed = ngii_api.wait_history_files(cookie, batch, cancel_event, waiting)
-            files = [f for f in listed if f["name"].lower().endswith(".dxf")]
-            by_num = {str(item["num"]): item for item in batch}
-            for file_info in files:
-                if cancel_event.is_set():
-                    raise ngii_api.DownloadCancelled()
-                item = next((by_num[num] for num in by_num if f"_{num}_" in file_info["name"]), None)
-                count = len(done) + 1
-                self._bridge.progress.emit(
-                    int((len(done)) * 100 / total), f"받는 중... {count}/{total}장 · {file_info['name']}"
-                )
-                path = ngii_api.download_file(file_info, os.path.join(folder, file_info["name"]), cancel_event)
-                if item is None:
-                    print(f"{self.LOG_TAG} 신청 목록에 없는 파일: {file_info['name']}")
-                    continue
-                entry = {
-                    "name": item["name"], "gosi": item.get("gosiYer"), "make": item.get("makeYer"),
-                    "file": file_info["name"], "bbox": sheet_bbox(item), "crs": detect_crs(path, item),
-                }
-                index[str(item["num"])] = entry
-                write_index(folder, index)
-                done.append(str(item["num"]))
-        return {"done": done}
+        return fetch_sheets(cancel_event, todo, folder, purpose, cookie, self._bridge.progress.emit)
 
     def _on_progress(self, percent, text):
         if self._mode is None:
@@ -563,6 +559,9 @@ class TopoMapController(QtCore.QObject):
             if answer != QtWidgets.QMessageBox.StandardButton.Yes:
                 self._finish("받기를 그만두었습니다. " + detail, COLOR_HINT)
                 return
+        if not self.agree_checkbox.isChecked():
+            self._finish(f"{head} ({detail}) · 새로 받으려면 사용자 준수사항에 동의(체크)해 주세요.", COLOR_WARN)
+            return
         self._set_status(f"{head} ({detail}) · 로그인 확인 중...")
         self._ensure_login()
 
@@ -623,10 +622,11 @@ class TopoMapController(QtCore.QObject):
         if busy:
             started = self.check_button if self._mode == "check" else self.download_button
         lock_widgets(
-            (self.check_button, self.download_button, self.load_button, self.load_checkbox, self.agree_checkbox,
-             self.rb_canvas, self.rb_district, self.rb_layer, self.province_combo, self.district_combo,
-             self.layer_combo, self.scale_combo, self.purpose_group_combo, self.purpose_combo,
-             self.root_edit, self.root_browse),
+            [widget for widget in (
+                self.check_button, self.download_button, self.load_button, self.load_checkbox, self.agree_checkbox,
+                self.rb_canvas, self.rb_district, self.rb_layer, self.province_combo, self.district_combo,
+                self.layer_combo, self.scale_combo, self.purpose_group_combo, self.purpose_combo,
+                self.root_edit, self.root_browse) if widget is not None],
             busy, keep=started,
         )
         self.download_toggle.set_running(busy and self._mode == "download")
@@ -663,7 +663,7 @@ class TopoMapController(QtCore.QObject):
             if bbox and area.intersects(QgsGeometry.fromRect(QgsRectangle(*bbox))):
                 items.append({"num": num, "name": entry.get("name", num), "gosiYer": entry.get("gosi")})
         if not items:
-            self._set_status(f"{label} 범위에 받아 둔 {scale_label(scale)} 도엽이 없습니다. [신규 다운로드]로 받으세요.",
+            self._set_status(f"{label} 범위에 받아 둔 {scale_label(scale)} 도엽이 없습니다. [다운로드·불러오기]로 받으세요.",
                              COLOR_WARN)
             return
         loaded = self._load_sheets(folder, scale, items)

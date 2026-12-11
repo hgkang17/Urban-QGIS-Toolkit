@@ -10013,33 +10013,13 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        </size>
                       </property>
                       <property name="toolTip">
-                       <string>범위의 도엽 중 아직 없거나 고시가 바뀐 것만 국토정보플랫폼에서 신청해 받습니다. 설정 탭에서 국토정보플랫폼 로그인이 필요합니다.</string>
+                       <string>범위의 도엽 중 폴더에 받아 둔 것은 그대로 불러오고, 없거나 고시가 바뀐 것만 국토정보플랫폼에서 신청해 받습니다. 받을 도엽이 있을 때만 국토정보플랫폼 로그인이 필요합니다.</string>
                       </property>
                       <property name="text">
-                       <string>신규 다운로드</string>
+                       <string>다운로드·불러오기</string>
                       </property>
                       <property name="k_role" stdset="0">
                        <string>primary</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item row="0" column="1">
-                     <widget class="QPushButton" name="btn_topo_load">
-                      <property name="minimumSize">
-                       <size>
-                        <width>0</width>
-                        <height>40</height>
-                       </size>
-                      </property>
-                      <property name="toolTip">
-                       <string>다운로드 없이 폴더에 받아 둔 범위의 도엽을 불러옵니다.</string>
-                      </property>
-                      <property name="text">
-                       <string>기존 다운로드
-파일 불러오기</string>
-                      </property>
-                      <property name="k_role" stdset="0">
-                       <string>secondary</string>
                       </property>
                      </widget>
                     </item>
@@ -10117,7 +10097,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                     <item row="2" column="1">
                      <widget class="QLabel" name="label_topo_status">
                       <property name="text">
-                       <string>범위·축척·사용목적을 고르고 준수사항에 동의한 뒤 [신규 다운로드]를 누르세요.</string>
+                       <string>범위·축척·사용목적을 고르고 준수사항에 동의한 뒤 [다운로드·불러오기]를 누르세요.</string>
                       </property>
                       <property name="k_role" stdset="0">
                        <string>hint</string>

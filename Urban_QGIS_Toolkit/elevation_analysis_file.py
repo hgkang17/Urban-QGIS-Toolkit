@@ -342,7 +342,7 @@ class ElevationAnalysisController(QtCore.QObject):
         "existing": ("기존 파일로 분석", "받아 둔 수치지형도로 분석합니다(다운로드 없음).\n"
                                        "받아 둔 폴더가 여럿이면 고르는 창이 뜹니다."),
         "new": ("신규 다운로드 후 분석", "VWorld 에서 이 시군구 수치지형도를 받아 분석합니다."),
-        "vworld_zone": ("구역계로 분석", "구역계가 걸친 시군구를 자동으로 찾아, 그 VWorld 수치지형도 중\n"
+        "vworld_zone": ("VWorld 등고선으로 분석", "구역계가 걸친 시군구를 자동으로 찾아, 그 VWorld 수치지형도 중\n"
                                        "구역계 근처 도엽만 골라 분석합니다. 받아 둔 ZIP 이 없으면 받습니다(로그인 필요)."),
     }
 
@@ -1211,7 +1211,7 @@ class ElevationAnalysisController(QtCore.QObject):
 
     def _zone_zip_contours(self, zip_path, output_directory):
         extracted = os.path.join(os.path.dirname(zip_path), "수치지형도_SHP")
-        found = self._find_contour_shapefiles(extracted) if os.path.isdir(extracted) else []
+        found = self._find_contour_shapefiles(extracted) if self._extracted_complete(extracted) else []
         if found:
             return found
         self._set_status(20, f"압축 해제 중... {os.path.basename(zip_path)}")
@@ -1699,12 +1699,28 @@ class ElevationAnalysisController(QtCore.QObject):
             raise outcome["error"]
         return outcome.get("value")
 
-    @staticmethod
-    def _extract_zip_safely(zip_path, output_directory):
+    EXTRACT_DONE_MARKER = "_압축풀기완료.txt"
+
+    @classmethod
+    def _extracted_complete(cls, folder):
+        return os.path.isfile(os.path.join(folder, cls.EXTRACT_DONE_MARKER))
+
+    @classmethod
+    def _extract_skipped(cls, folder):
+        try:
+            with open(os.path.join(folder, cls.EXTRACT_DONE_MARKER), encoding="utf-8") as marker:
+                return [line.strip() for line in marker if line.strip()]
+        except OSError:
+            return []
+
+    @classmethod
+    def _extract_zip_safely(cls, zip_path, output_directory):
         os.makedirs(output_directory, exist_ok=True)
         output_root = os.path.abspath(output_directory)
-        pending_archives = [(os.path.abspath(zip_path), output_root)]
+        top_archive = os.path.abspath(zip_path)
+        pending_archives = [(top_archive, output_root)]
         extracted_archives = set()
+        skipped = []
 
         while pending_archives:
             archive_path, target_directory = pending_archives.pop(0)
@@ -1715,9 +1731,19 @@ class ElevationAnalysisController(QtCore.QObject):
                 raise RuntimeError("중첩 ZIP 개수가 비정상적으로 많아 압축 해제를 중단했습니다.")
 
             try:
-                archive = zipfile.ZipFile(archive_path, metadata_encoding="cp949")
-            except TypeError:
-                archive = zipfile.ZipFile(archive_path)
+                try:
+                    archive = zipfile.ZipFile(archive_path, metadata_encoding="cp949")
+                except TypeError:
+                    archive = zipfile.ZipFile(archive_path)
+            except zipfile.BadZipFile:
+                if archive_path == top_archive:
+                    raise
+                skipped.append(os.path.basename(archive_path))
+                try:
+                    os.rmdir(target_directory)
+                except OSError:
+                    pass
+                continue
             with archive:
                 for member in archive.infolist():
                     member_path = os.path.abspath(
@@ -1745,6 +1771,13 @@ class ElevationAnalysisController(QtCore.QObject):
                     )
                     os.makedirs(nested_directory, exist_ok=True)
                     pending_archives.append((nested_path, nested_directory))
+
+        if skipped:
+            print(f"[수치지형도] 깨진 도엽 ZIP {len(skipped)}장은 건너뜀({os.path.basename(zip_path)}): "
+                  + ", ".join(skipped))
+        with open(os.path.join(output_root, cls.EXTRACT_DONE_MARKER), "w", encoding="utf-8") as marker:
+            marker.write("".join(f"{name}\n" for name in skipped))
+        return skipped
 
     @staticmethod
     def _find_contour_shapefiles(root_directory):

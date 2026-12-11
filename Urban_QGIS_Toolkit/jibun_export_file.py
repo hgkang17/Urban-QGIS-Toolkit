@@ -38,11 +38,12 @@ from . import download_toggle
 from .download_toggle import DownloadToggle, lock_widgets
 from .vworld_login import cancel_download_task
 from .download_progress_file import DownloadWatcher
-from .range_select import RANGE_CANVAS, RangeSelector
+from .range_select import RangeSelector
 
 CADASTRAL_REGISTRY_KIND = "연속지적도"
 AREA_MARGIN = 200
-AREA_ACTION_TEXT = "VWorld API 불러오기"
+AREA_ACTION_TEXT = "다운로드·불러오기"
+AREA_CONFIRM_DISTRICTS = 3
 from . import continuous_theme_file as theme_module
 from .jibun_export_algorithm import JibunLabelDxfAlgorithm
 from .Kras_api_file import show_map_Vworld_2Dapi
@@ -55,6 +56,29 @@ from .owner_classification_file import (
     normalize_pnu,
     plan_pnu_queries,
 )
+
+
+def merge_shapefiles(paths, output_path):
+    from osgeo import gdal
+
+    if os.path.isfile(output_path):
+        return output_path
+    work_path = output_path + ".작업중.gpkg"
+    if os.path.exists(work_path):
+        os.remove(work_path)
+    for number, path in enumerate(paths):
+        options = gdal.VectorTranslateOptions(
+            format="GPKG",
+            layerName="cadastral",
+            accessMode=None if number == 0 else "append",
+            geometryType="PROMOTE_TO_MULTI",
+        )
+        result = gdal.VectorTranslate(work_path, path, options=options)
+        if result is None:
+            raise RuntimeError(gdal.GetLastErrorMsg() or f"합치기 실패: {os.path.basename(path)}")
+        result = None
+    os.replace(work_path, output_path)
+    return output_path
 
 
 class DockProcessingFeedback(QgsProcessingFeedback):
@@ -268,6 +292,7 @@ class JibunExportTabController(QtCore.QObject):
             self.load_cadastral_button.clicked.connect(self._ask_load_vworld_cadastral)
         self.download_province_combo.currentIndexChanged.connect(self._populate_download_districts)
         self._download_task = None
+        self._area = None
         self.download_toggle = DownloadToggle(
             self.download_button, self.primary_cadastral_action, self.cancel_cadastral_download
         )
@@ -396,9 +421,10 @@ class JibunExportTabController(QtCore.QObject):
         if path:
             self.download_root_edit.setText(os.path.normpath(path))
 
-    def cadastral_download_job(self, create=False):
-        province = self.download_province_combo.currentData()
-        district = self.download_district_combo.currentText().strip()
+    def cadastral_download_job(self, create=False, province=None, district=None):
+        if province is None:
+            province = self.download_province_combo.currentData()
+            district = self.download_district_combo.currentText().strip()
         crs = self.download_crs_combo.currentData() or "5174"
         if not province or not district:
             return None
@@ -416,6 +442,7 @@ class JibunExportTabController(QtCore.QObject):
             "version_regex": theme_module.local_version_regex(regex, "연속지적도"),
             "root": self._download_root(),
             "province_key": province[0],
+            "province": province,
         }
 
     def _set_download_busy(self, busy, mode="download"):
@@ -448,13 +475,15 @@ class JibunExportTabController(QtCore.QObject):
         area = self.range_selector.is_area()
         self.range_selector.apply_ui(busy)
         if not busy:
-            for widget in (self.download_province_combo, self.download_district_combo, self.download_crs_combo,
-                           self.download_root_edit, self.download_root_browse, self.check_button,
+            for widget in (self.download_province_combo, self.download_district_combo, self.check_button,
                            self.load_checkbox):
                 widget.setEnabled(not area)
+            for widget in (self.download_crs_combo, self.download_root_edit, self.download_root_browse):
+                widget.setEnabled(True)
         if area:
             self.download_toggle.start_text = AREA_ACTION_TEXT
-            self.download_toggle.start_tooltip = "고른 범위의 연속지적도를 VWorld 2D API 로 불러와 지적도 레이어로 고릅니다."
+            self.download_toggle.start_tooltip = ("고른 범위가 걸친 시군구 연속지적도 파일을 VWorld 에서 받아(받아 둔 파일은 그대로)\n"
+                                                  "범위만 잘라 불러오고 지적도 레이어로 고릅니다.")
             if not self.download_toggle.running:
                 self.download_button.setText(AREA_ACTION_TEXT)
                 self.download_button.setToolTip(self.download_toggle.start_tooltip)
@@ -477,17 +506,176 @@ class JibunExportTabController(QtCore.QObject):
             self.download_cadastral_shp()
 
     def load_area_cadastral(self):
-        if self.range_selector.value() == RANGE_CANVAS:
-            layer = self.load_vworld_cadastral()
-            if layer is not None:
-                self.download_status.setStyleSheet("color: rgb(22, 125, 72);")
-                self.download_status.setText(f"현재 화면 연속지적도 {layer.featureCount():,}필지를 불러왔습니다.")
-            return layer
+        from qgis.core import QgsGeometry
+
+        from .Kras_api_file import _fetch_vworld_2d_pages
+        from .range_select import RANGE_ZONE, range_rect, range_text
+        from .zone_auto_file import WGS84, WORK_CRS, regions_from_codes, run_blocking, zone_region_codes
+        from .zone_report_file import transformed
+
         picked, reason = self.range_selector.area()
         if picked is None:
             self._warn(reason)
+            return
+        geometry, crs, name = picked
+        zone = self.range_selector.value() == RANGE_ZONE
+        rect = range_rect(geometry, crs, zone=zone)
+        area_4326 = transformed(QgsGeometry.fromRect(rect), WORK_CRS, WGS84)
+        label = f"{name} {range_text(zone)}" if zone else range_text(zone)
+        self.download_status.setStyleSheet("color: rgb(85, 93, 109);")
+        self.download_status.setText(f"{label}이(가) 걸친 시군구 찾는 중...")
+        QtWidgets.QApplication.processEvents()
+        edit = getattr(self.dock_widget, "input_API", None)
+        key = edit.text().strip() if edit is not None else ""
+        try:
+            codes, _basis = run_blocking(zone_region_codes, area_4326, key, _fetch_vworld_2d_pages)
+        except Exception as error:
+            print(f"[지적도 도구] 시군구 찾기 실패: {error}")
+            codes = []
+        jobs = []
+        for region in regions_from_codes(codes):
+            district = "세종시" if region["token"] == "세종" else region["name"]
+            job = self.cadastral_download_job(create=False, province=region["province"], district=district)
+            if job is not None and all(other["district"] != district for other in jobs):
+                jobs.append(job)
+        if not jobs:
+            self._show_download_error(f"{label}이(가) 걸친 시군구를 찾지 못했습니다(구역계 위치·좌표계 확인).")
+            return
+        names = ", ".join(job["district"] for job in jobs)
+        if len(jobs) > AREA_CONFIRM_DISTRICTS:
+            answer = QtWidgets.QMessageBox.question(
+                self.dock_widget, "연속지적도 받기",
+                f"범위가 시군구 {len(jobs)}곳에 걸칩니다({names}).\n"
+                "받아 두지 않은 시군구 파일은 하나에 수십 MB 입니다. 계속할까요?",
+            )
+            if answer != QtWidgets.QMessageBox.StandardButton.Yes:
+                self.download_status.setText("받기를 그만두었습니다.")
+                return
+        self._area = {"name": name, "label": label, "rect": rect, "pending": list(jobs), "total": len(jobs),
+                      "zips": [], "ready": False}
+        self._set_download_busy(True)
+        self.download_progress.setValue(0)
+        print(f"[지적도 도구] {label} · 걸친 시군구: {names}")
+        self._area_next()
+
+    def _area_next(self):
+        area = self._area
+        try:
+            while area["pending"]:
+                job = area["pending"][0]
+                versions = theme_module.local_versions(job["folder"], job["version_regex"])
+                if not versions:
+                    break
+                area["pending"].pop(0)
+                area["zips"].append((job, versions[0][2], "local"))
+            if not area["pending"]:
+                self._area_finish()
+                return
+            if not area["ready"]:
+                if not theme_module.vworld_ready(self.iface, self.dock_widget, self._download_root()):
+                    self._area_end("받기를 시작하지 못했습니다(브이월드 로그인 등 확인).", "rgb(180, 45, 45)")
+                    return
+                area["ready"] = True
+            pending = area["pending"].pop(0)
+            job = self.cadastral_download_job(create=True, province=pending["province"], district=pending["district"])
+            count = area["total"] - len(area["pending"])
+            self.download_status.setStyleSheet("color: rgb(85, 93, 109);")
+            self.download_status.setText(f"연속지적도 {job['district']} 받는 중... ({count}/{area['total']} 시군구)")
+            self._download_task = theme_module.vworld_download_matching_file(
+                self.dock_widget, job["dataset_id"], job["regex"], job["folder"],
+                save_name_builder=lambda filename, base_date: theme_module.labeled_filename(
+                    filename, base_date, "연속지적도"),
+                result_callback=lambda result, job=job: self._on_area_downloaded(result, job),
+            )
+            self._watcher.watch(self._download_task, self.download_status.text())
+        except Exception as error:
+            self._show_download_error(f"연속지적도를 받지 못했습니다: {error}")
+            self._area_end()
+
+    def _on_area_downloaded(self, result, job):
+        status = result.get("status")
+        if status == "cancelled":
+            self._area_end(f"연속지적도 {job['district']} 다운로드를 취소했습니다.", "rgb(180, 45, 45)")
+            return
+        if status not in ("downloaded", "skipped"):
+            reason = "VWorld 에 파일이 없습니다" if status == "not_found" else result.get("error", status)
+            self._show_download_error(f"연속지적도 {job['district']}를 받지 못했습니다: {reason}")
+            self._area_end()
+            return
+        registry.remember(CADASTRAL_REGISTRY_KIND, job["province_key"], job["root"])
+        self._area["zips"].append((job, result["path"], status))
+        self._area_next()
+
+    def _area_finish(self):
+        import hashlib
+
+        from .farm_forest_file import clip_files_to_rect
+        from .range_select import safe_name
+
+        area = self._area
+        try:
+            self.download_toggle.set_running(False)
+            self.download_button.clearFocus()
+            self.download_button.setEnabled(False)
+            rect = area["rect"]
+            box = (round(rect.xMinimum()), round(rect.yMinimum()), round(rect.xMaximum()), round(rect.yMaximum()))
+            tag = hashlib.md5(repr(box).encode()).hexdigest()[:6]
+            clipped = []
+            for job, zip_path, _status in area["zips"]:
+                self.download_status.setText(f"연속지적도 {job['district']} 압축 푸는 중...")
+                shp_paths = theme_module.run_without_freezing(theme_module.prepare_shapefiles, zip_path)
+                self.download_status.setText(f"연속지적도 {job['district']} 범위로 자르는 중...")
+                folder = os.path.join(job["folder"], f"범위_{safe_name(area['name'])}")
+                clipped += theme_module.run_without_freezing(clip_files_to_rect, shp_paths, folder, box, tag)
+            if not clipped:
+                self._show_download_error(f"{area['label']} 안에 연속지적도 필지가 없습니다.")
+                return
+            path = clipped[0]
+            if len(clipped) > 1:
+                self.download_status.setText(f"시군구 {len(clipped)}곳 연속지적도를 합치는 중...")
+                names = "|".join(sorted(os.path.basename(p) for p in clipped))
+                merged = os.path.join(os.path.dirname(clipped[0]),
+                                      f"연속지적도_합침_{hashlib.md5(names.encode()).hexdigest()[:6]}.gpkg")
+                path = theme_module.run_without_freezing(merge_shapefiles, clipped, merged)
+            layer = self._open_area_layer(path, f"연속지적도 ({area['label']})", area["zips"][0][0])
+            if layer is None:
+                self._show_download_error(f"잘라 낸 연속지적도를 열지 못했습니다: {path}")
+                return
+            self.layer_combo.setLayer(layer)
+            notes = ", ".join(f"{job['district']}({'새로 받음' if status == 'downloaded' else '받아 둔 파일'})"
+                              for job, _path, status in area["zips"])
+            self._area_end(f"연속지적도 {layer.featureCount():,}필지({area['label']}) · {notes} · 지적도 레이어로 선택했습니다.",
+                           "rgb(22, 125, 72)", progress=100)
+        except Exception as error:
+            self._show_download_error(f"연속지적도를 불러오지 못했습니다: {error}")
+        finally:
+            if self._area is not None:
+                self._area_end()
+
+    def _open_area_layer(self, path, name, job):
+        project = QgsProject.instance()
+        wanted = os.path.normcase(os.path.abspath(path))
+        for layer in project.mapLayers().values():
+            if os.path.normcase(os.path.abspath(layer.source().split("|")[0])) == wanted:
+                return layer
+        layer = QgsVectorLayer(path, name, "ogr")
+        if not layer.isValid():
             return None
-        return self.load_zone_cadastral(*picked)
+        root = project.layerTreeRoot()
+        group_name = os.path.basename(job["folder"])
+        group = root.findGroup(group_name) or root.insertGroup(0, group_name)
+        project.addMapLayer(layer, False)
+        group.addLayer(layer)
+        return layer
+
+    def _area_end(self, text=None, color=None, progress=0):
+        self._area = None
+        self._download_task = None
+        if text:
+            self.download_status.setStyleSheet(f"color: {color or 'rgb(85, 93, 109)'};")
+            self.download_status.setText(text)
+            self.download_progress.setValue(progress)
+        self._set_download_busy(False)
 
     def load_zone_cadastral(self, zone, zone_crs, zone_name):
         edit = getattr(self.dock_widget, "input_API", None)

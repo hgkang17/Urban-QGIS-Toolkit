@@ -23,7 +23,7 @@ about=
   .
   일부 검색 기능은 Playwright 설치가 필요합니다. 플러그인 폴더의
   install_playwright.bat 파일을 실행하여 설치할 수 있습니다.
-version=1.1.6
+version=1.1.7
 author=Huigu Kang
 email=hgkang17@naver.com
 homepage=https://github.com/hgkang17/Urban-QGIS-Toolkit
@@ -38,6 +38,13 @@ server=False
 hasProcessingProvider=False
 license=GPL-3.0-or-later
 changelog=
+  1.1.7 - 2026-12-11
+  - 종합분석 표고·경사가 표고경사 탭 '자료 선택'을 따름(VWorld 기본 / 국토지리정보원 수치지형도는 범위에 걸친 도엽만 받음)
+  - VWorld 수치지형도 ZIP 안의 깨진 도엽 때문에 표고·경사가 통째로 빠지던 문제 수정(깨진 도엽만 건너뜀)
+  - 범위 안에 농지·산지가 없어도 쪽을 만들고 '해당 없음'으로 표시, 조판 단계 오류는 멈추지 않고 알림
+  - 지적도 도구 구역계·현재 화면 범위도 VWorld 연속지적도 파일을 받아 범위로 잘라 불러옴
+  - 수치지형도 탭 [다운로드·불러오기] 버튼 하나로 통일
+  .
   1.1.6 - 2026-12-11
   - 툴바로 패널을 열 때도 새 버전 확인, 설정 탭에 현재 버전 표시와 [업데이트 확인] 버튼
   - 종합분석 도시관리계획 받기가 빨라짐(시군구 전체 대신 지도 범위만)

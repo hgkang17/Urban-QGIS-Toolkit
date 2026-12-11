@@ -32,6 +32,7 @@ from qgis.core import (
     QgsLayoutSize,
     QgsLayoutTableColumn,
     QgsMapLayerProxyModel,
+    QgsMessageLog,
     QgsPrintLayout,
     QgsProject,
     QgsRasterLayer,
@@ -404,6 +405,7 @@ def zone_outline_layer(zone, crs, gpkg_path, title):
         "outline_style": "dash dot dot",
     }))
     layer.setRenderer(QgsSingleSymbolRenderer(symbol))
+    layer.setCustomProperty("k_auto/legend_label", "구역계")
     return layer
 
 
@@ -934,7 +936,10 @@ def add_page_legend(layout, map_item, layers, number, show_names=False):
             if isinstance(layer, QgsRasterLayer) and _BAND_LABEL.match(text):
                 continue
             keep.append(index)
-            if legend_label(text) != text:
+            custom = layer.customProperty("k_auto/legend_label")
+            if custom:
+                QgsMapLayerLegendUtils.setLegendNodeUserLabel(node, index, custom)
+            elif legend_label(text) != text:
                 QgsMapLayerLegendUtils.setLegendNodeUserLabel(node, index, legend_label(text))
             if isinstance(legend_node, QgsSymbolLegendNode) and legend_node.symbol() is not None:
                 QgsMapLayerLegendUtils.setLegendNodeCustomSymbol(
@@ -1325,7 +1330,17 @@ class ZoneReportController(QtCore.QObject):
                 self._set_status("중지했습니다. 받은 자료는 각 탭 폴더에 남아 있어 다음에 다시 쓰입니다.",
                                  "rgb(180, 110, 20)")
                 return
-            self._make_report(sources, notes)
+            try:
+                self._make_report(sources, notes)
+            except Exception as error:
+                import traceback
+
+                detail = traceback.format_exc()
+                print(f"[종합분석] 조판 실패:\n{detail}")
+                QgsMessageLog.logMessage(detail, "종합분석", Qgis.MessageLevel.Critical)
+                self.progress.setValue(0)
+                self._warn(f"조판을 만들다 오류가 났습니다: {short_error(error)}\n"
+                           "(자세한 내용: 보기 → 패널 → 로그 메시지 → '종합분석' 탭)")
         finally:
             self._set_running(False)
 
@@ -1397,6 +1412,8 @@ class ZoneReportController(QtCore.QObject):
                     layer.setName(result.get("names", {}).get(layer.name(), result["title"]))
                 result["map_layers"] = drawn or inside
                 result["legend_layers"] = drawn or inside
+                if result.get("empty"):
+                    result["legend_layers"] = [outline] + ([base] if base is not None else [])
                 for layer in inside + [layer for layer in drawn if layer not in inside]:
                     project.addMapLayer(layer, False)
                     sub.addLayer(layer)
@@ -1489,6 +1506,7 @@ class ZoneReportController(QtCore.QObject):
             }
         names = " + ".join(source.name() for source in sources)
         stats = None
+        empty = False
         if kind == "raster":
             source = sources[0]
             tif = os.path.join(folder, f"{key}.tif")
@@ -1526,6 +1544,10 @@ class ZoneReportController(QtCore.QObject):
                              key=lambda item: (rank.get(item[0], len(rank)), item[0]))
             layer = save_vector_result(pieces, colors, out_crs, gpkg, key, f"{title}{INSIDE_WORD}")
             map_layers = [] if kind in ("jimok", "owner") else list(sources)
+            empty = all(source.customProperty("k_auto/zone_empty") for source in sources)
+            if empty:
+                map_layers = []
+                note = "범위 안에 자료 없음"
         return {
             "key": key,
             "title": title,
@@ -1535,6 +1557,7 @@ class ZoneReportController(QtCore.QObject):
             "inside_layers": [layer],
             "map_layers": map_layers,
             "use_base": kind != "raster",
+            "empty": empty,
             "classes": with_remainder(classes, zone_area, None if kind == "raster" else 1.0),
             "zone_area": zone_area,
             "note": f"{names} · {note}",
