@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plugins>
-  <pyqgis_plugin name="Urban QGIS Toolkit" version="1.1.5" plugin_id="1">
+  <pyqgis_plugin name="Urban QGIS Toolkit" version="1.1.6" plugin_id="1">
     <description>도시계획 업무를 위한 QGIS 자동화 도구 모음입니다. 연속주제도 범례분류, 면적계산, PNU 주소변환, 선두께 일괄조정, 지도 검색 연동, 브이월드 공간정보 연동 기능을 제공합니다.</description>
     <about>도시계획·지적 실무에서 반복되는 작업을 자동화하는 통합 도구 모음입니다.
 .
@@ -20,17 +20,17 @@
 .
 일부 검색 기능은 Playwright 설치가 필요합니다. 플러그인 폴더의
 install_playwright.bat 파일을 실행하여 설치할 수 있습니다.</about>
-    <version>1.1.5</version>
+    <version>1.1.6</version>
     <qgis_minimum_version>3.26</qgis_minimum_version>
     <qgis_maximum_version>4.99</qgis_maximum_version>
     <homepage>https://github.com/hgkang17/Urban-QGIS-Toolkit</homepage>
     <file_name>Urban_QGIS_Toolkit.zip</file_name>
     <icon>https://raw.githubusercontent.com/hgkang17/Urban-QGIS-Toolkit/main/Urban_QGIS_Toolkit/logo.png</icon>
     <author_name>Huigu Kang</author_name>
-    <download_url>https://github.com/hgkang17/Urban-QGIS-Toolkit/releases/download/v1.1.5/Urban_QGIS_Toolkit.zip</download_url>
+    <download_url>https://github.com/hgkang17/Urban-QGIS-Toolkit/releases/download/v1.1.6/Urban_QGIS_Toolkit.zip</download_url>
     <uploaded_by>Huigu Kang</uploaded_by>
-    <create_date>2026-12-11T06:59:14.440617</create_date>
-    <update_date>2026-12-11T06:59:14.440617</update_date>
+    <create_date>2026-12-11T07:09:16.504632</create_date>
+    <update_date>2026-12-11T07:09:16.504632</update_date>
     <experimental>False</experimental>
     <deprecated>False</deprecated>
     <trusted>False</trusted>
@@ -42,7 +42,11 @@ install_playwright.bat 파일을 실행하여 설치할 수 있습니다.</about
     <tracker>https://github.com/hgkang17/Urban-QGIS-Toolkit/issues</tracker>
     <repository>https://github.com/hgkang17/Urban-QGIS-Toolkit</repository>
     <tags>urban planning,cadastral,korea,vworld,pnu,automation,wfs,symbology,도시계획,지적</tags>
-    <changelog>1.1.5 - 2026-12-11
+    <changelog>1.1.6 - 2026-12-11
+- 툴바로 패널을 열 때도 새 버전 확인, 설정 탭에 현재 버전 표시와 [업데이트 확인] 버튼
+- 종합분석 도시관리계획 받기가 빨라짐(시군구 전체 대신 지도 범위만)
+.
+1.1.5 - 2026-12-11
 - 종합분석 조판: 구역계 흰 실선 위 빨간 2점쇄선, 원형 방위표, 도시관리계획 쪽 범례 제거
 - 도장(용도지역·도로) 채우기 없음, 색표에 없는 관리계획 분류는 빨간 테두리·깨진 이름은 '미분류'
 - 건축물 주용도 옛 Z 계열 코드(Z6000 판매및영업시설 등) 이름 표시
@@ -51,12 +55,6 @@ install_playwright.bat 파일을 실행하여 설치할 수 있습니다.</about
 - 종합분석 조판을 지도책(A4 가로, 한 쪽에 한 주제)으로 — 표·범례·방위표·축척, 도시관리계획 총괄도(도로·용도지역 도장)
 - 종합분석 레이어를 '●종합분석' 한 그룹으로 정리, 자료 받는 동안 QGIS 멈춤·레이어 삭제 오류 수정
 - 지적도·건축물 도구 받을 범위(구역계·현재 화면·시군구), 구역계 범위 = 구역계 2.5배
-.
-1.1.3 - 2026-12-11
-- 새 탭: 종합분석(구역계 하나로 지적·표고경사·농지산지·생태자연도 자동 수집·조판)
-- 새 버전이 나오면 팝업에서 바로 자동 업데이트(이번 버전 설치 후부터)
-- 표고경사 분석 범위(구역계 자동), 유틸리티 [폴리곤 생성], 다운로드 버튼 하나로 통일
-- VWorld 다운로드 실패·생태자연도 중복 레이어·500MB 넘는 자료 받기·인증키 복사 등 오류 수정
 .
 (전체 이력: GitHub Releases)</changelog>
   </pyqgis_plugin>
