@@ -161,7 +161,7 @@ API</string>
               </property>
              </widget>
             </item>
-            <item row="0" column="2">
+            <item row="0" column="3">
              <widget class="QPushButton" name="btn_tab_jibun">
               <property name="minimumSize">
                <size>
@@ -194,7 +194,7 @@ API</string>
               </property>
              </widget>
             </item>
-            <item row="0" column="3">
+            <item row="1" column="2">
              <widget class="QPushButton" name="btn_tab_elevation">
               <property name="minimumSize">
                <size>
@@ -227,7 +227,7 @@ API</string>
               </property>
              </widget>
             </item>
-            <item row="0" column="4">
+            <item row="0" column="2">
              <widget class="QPushButton" name="btn_tab_theme">
               <property name="minimumSize">
                <size>
@@ -260,7 +260,7 @@ API</string>
               </property>
              </widget>
             </item>
-            <item row="1" column="0">
+            <item row="1" column="1">
              <widget class="QPushButton" name="btn_tab_mountain_farmland">
               <property name="minimumSize">
                <size>
@@ -293,7 +293,7 @@ API</string>
               </property>
              </widget>
             </item>
-            <item row="1" column="1">
+            <item row="1" column="3">
              <widget class="QPushButton" name="btn_tab_ecology">
               <property name="minimumSize">
                <size>
@@ -326,7 +326,7 @@ API</string>
               </property>
              </widget>
             </item>
-            <item row="2" column="1">
+            <item row="1" column="0">
              <widget class="QPushButton" name="btn_tab_topo_map">
               <property name="minimumSize">
                <size>
@@ -359,7 +359,7 @@ API</string>
               </property>
              </widget>
             </item>
-            <item row="1" column="2">
+            <item row="1" column="4">
              <widget class="QPushButton" name="btn_tab_ecvam">
               <property name="minimumSize">
                <size>
@@ -463,7 +463,7 @@ API</string>
               </property>
              </widget>
             </item>
-            <item row="1" column="3">
+            <item row="0" column="4">
              <widget class="QPushButton" name="btn_tab_building">
               <property name="minimumSize">
                <size>
@@ -496,7 +496,7 @@ API</string>
               </property>
              </widget>
             </item>
-            <item row="1" column="4">
+            <item row="2" column="0">
              <widget class="QPushButton" name="btn_tab_river">
               <property name="minimumSize">
                <size>
@@ -529,7 +529,7 @@ API</string>
               </property>
              </widget>
             </item>
-            <item row="2" column="0">
+            <item row="2" column="1">
              <widget class="QPushButton" name="btn_tab_road">
               <property name="minimumSize">
                <size>
@@ -3427,7 +3427,44 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                       <property name="verticalSpacing">
                        <number>2</number>
                       </property>
-                         <item row="0" column="0">
+                         <item row="0" column="0" colspan="3">
+                       <layout class="QHBoxLayout" name="horizontalLayout_jibun_range">
+                        <property name="spacing"><number>8</number></property>
+                        <item>
+                         <widget class="QRadioButton" name="rb_jibun_range_zone">
+                          <property name="toolTip"><string>아래 구역계(면) 레이어 2.5배 범위(가운데 기준)의 연속지적도를 VWorld API 로 불러옵니다. 선택한 도형이 있으면 그 도형만 씁니다.</string></property>
+                          <property name="text"><string>구역계 레이어</string></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <widget class="QRadioButton" name="rb_jibun_range_canvas">
+                          <property name="toolTip"><string>지금 지도 화면 안의 연속지적도를 VWorld API 로 불러옵니다.</string></property>
+                          <property name="text"><string>현재 화면</string></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <widget class="QRadioButton" name="rb_jibun_range_district">
+                          <property name="toolTip"><string>고른 시도·시군구의 연속지적도 SHP(ZIP)를 받습니다.</string></property>
+                          <property name="text"><string>시군구</string></property>
+                          <property name="checked"><bool>true</bool></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <spacer name="horizontalSpacer_jibun_range">
+                          <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                          <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+                         </spacer>
+                        </item>
+                       </layout>
+                      </item>
+                      <item row="1" column="0" colspan="3">
+                       <widget class="QgsMapLayerComboBox" name="combo_jibun_zone_layer">
+                        <property name="toolTip"><string>불러올 구역계(면) 레이어입니다. 선택한 도형이 있으면 그 도형만 씁니다.</string></property>
+                        <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+                        <property name="minimumContentsLength"><number>4</number></property>
+                       </widget>
+                      </item>
+                      <item row="2" column="0">
                           <widget class="QLabel" name="label_jibun_province">
                            <property name="text">
                             <string>시도</string>
@@ -3437,7 +3474,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                            </property>
                           </widget>
                          </item>
-                         <item row="0" column="1">
+                         <item row="2" column="1">
                           <widget class="QLabel" name="label_jibun_district">
                            <property name="text">
                             <string>시군구</string>
@@ -3447,7 +3484,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                            </property>
                           </widget>
                          </item>
-                         <item row="0" column="2">
+                         <item row="2" column="2">
                           <widget class="QLabel" name="label_jibun_crs">
                            <property name="text">
                             <string>좌표계</string>
@@ -3457,7 +3494,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                            </property>
                           </widget>
                          </item>
-                         <item row="1" column="0">
+                         <item row="3" column="0">
                           <widget class="QComboBox" name="combo_jibun_province">
                            <property name="toolTip">
                             <string>시도</string>
@@ -3470,7 +3507,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                            </property>
                           </widget>
                          </item>
-                         <item row="1" column="1">
+                         <item row="3" column="1">
                           <widget class="QComboBox" name="combo_jibun_district">
                            <property name="toolTip">
                             <string>시군구(연속지적도는 구 단위 파일)</string>
@@ -3483,7 +3520,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                            </property>
                           </widget>
                          </item>
-                         <item row="1" column="2">
+                         <item row="3" column="2">
                           <widget class="QComboBox" name="combo_jibun_crs">
                            <property name="toolTip">
                             <string>좌표계</string>
@@ -3496,7 +3533,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                            </property>
                           </widget>
                          </item>
-                         <item row="2" column="0" colspan="3">
+                         <item row="4" column="0" colspan="3">
                           <widget class="QLabel" name="label_jibun_download_root">
                            <property name="text">
                             <string>저장 폴더</string>
@@ -3506,7 +3543,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                            </property>
                           </widget>
                          </item>
-                         <item row="3" column="0" colspan="3">
+                         <item row="5" column="0" colspan="3">
                           <layout class="QHBoxLayout" name="horizontalLayout_jibun_download_root">
                            <property name="spacing">
                             <number>3</number>
@@ -3542,7 +3579,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                            </item>
                           </layout>
                          </item>
-                         <item row="4" column="0" colspan="3">
+                         <item row="6" column="0" colspan="3">
                           <layout class="QHBoxLayout" name="horizontalLayout_jibun_actions_top">
                            <property name="spacing">
                             <number>6</number>
@@ -3606,7 +3643,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                            </item>
                           </layout>
                          </item>
-                         <item row="5" column="0" colspan="3">
+                         <item row="7" column="0" colspan="3">
                           <layout class="QHBoxLayout" name="horizontalLayout_jibun_download_buttons" stretch="1">
                            <property name="spacing">
                             <number>6</number>
@@ -5166,7 +5203,44 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                      <property name="verticalSpacing">
                       <number>2</number>
                      </property>
-                     <item row="0" column="0">
+                     <item row="0" column="0" colspan="3">
+                      <layout class="QHBoxLayout" name="horizontalLayout_elevation_range">
+                       <property name="spacing"><number>8</number></property>
+                       <item>
+                        <widget class="QRadioButton" name="rb_elevation_range_zone">
+                         <property name="toolTip"><string>아래 구역계 레이어에 걸치는 받아 둔 도엽만으로 분석합니다([수치지형도] 탭에서 구역계로 받은 도곽).</string></property>
+                         <property name="text"><string>구역계 레이어</string></property>
+                         <property name="checked"><bool>true</bool></property>
+                        </widget>
+                       </item>
+                       <item>
+                        <widget class="QRadioButton" name="rb_elevation_range_canvas">
+                         <property name="toolTip"><string>지금 지도 화면 범위에 걸치는 도엽으로 분석합니다.</string></property>
+                         <property name="text"><string>현재 화면</string></property>
+                        </widget>
+                       </item>
+                       <item>
+                        <widget class="QRadioButton" name="rb_elevation_range_district">
+                         <property name="toolTip"><string>위 시도·시군구 경계에 걸치는 받아 둔 도엽으로 분석합니다.</string></property>
+                         <property name="text"><string>시군구</string></property>
+                        </widget>
+                       </item>
+                       <item>
+                        <spacer name="horizontalSpacer_elevation_range">
+                         <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                         <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+                        </spacer>
+                       </item>
+                      </layout>
+                     </item>
+                     <item row="1" column="0" colspan="3">
+                      <widget class="QgsMapLayerComboBox" name="combo_elevation_zone_layer">
+                       <property name="toolTip"><string>분석할 구역계(면) 레이어입니다. 선택한 도형이 있으면 그 도형만 씁니다. 처음에는 [수치지형도] 탭에서 고른 구역계 레이어를 가져옵니다.</string></property>
+                       <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+                       <property name="minimumContentsLength"><number>4</number></property>
+                      </widget>
+                     </item>
+                     <item row="2" column="0">
                       <widget class="QLabel" name="label_elevation_province">
                        <property name="text">
                         <string>시도</string>
@@ -5176,7 +5250,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        </property>
                       </widget>
                      </item>
-                     <item row="0" column="1">
+                     <item row="2" column="1">
                       <widget class="QLabel" name="label_elevation_district">
                        <property name="text">
                         <string>시군구</string>
@@ -5186,7 +5260,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        </property>
                       </widget>
                      </item>
-                     <item row="0" column="2">
+                     <item row="2" column="2">
                       <widget class="QLabel" name="label_elevation_crs">
                        <property name="text">
                         <string>좌표계</string>
@@ -5196,7 +5270,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        </property>
                       </widget>
                      </item>
-                     <item row="1" column="0">
+                     <item row="3" column="0">
                       <widget class="QComboBox" name="combo_elevation_province">
                        <property name="sizeAdjustPolicy">
                         <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
@@ -5206,7 +5280,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        </property>
                       </widget>
                      </item>
-                     <item row="1" column="1">
+                     <item row="3" column="1">
                       <widget class="QComboBox" name="combo_elevation_district">
                        <property name="editable">
                         <bool>true</bool>
@@ -5222,7 +5296,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        </property>
                       </widget>
                      </item>
-                     <item row="1" column="2">
+                     <item row="3" column="2">
                       <widget class="QComboBox" name="combo_elevation_crs">
                        <property name="enabled">
                         <bool>false</bool>
@@ -5238,13 +5312,13 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        </property>
                       </widget>
                      </item>
-                     <item row="2" column="0" colspan="3">
+                     <item row="4" column="0" colspan="3">
                       <widget class="QCheckBox" name="cb_elevation_clip_boundary">
                        <property name="toolTip">
                         <string>분석 범위: 고른 시군구의 경계(VWorld 공간정보 다운로드 '법정구역정보')로 결과를 자릅니다. 처음 한 번 전국 자료(약 120MB)를 받습니다.</string>
                        </property>
                        <property name="text">
-                        <string>시군 경계로 자르기</string>
+                        <string>시군구 경계로 자르기</string>
                        </property>
                        <property name="checked">
                         <bool>false</bool>
@@ -5277,44 +5351,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                      <property name="verticalSpacing">
                       <number>2</number>
                      </property>
-                     <item row="3" column="0" colspan="2">
-                      <layout class="QHBoxLayout" name="horizontalLayout_elevation_range">
-                       <property name="spacing"><number>8</number></property>
-                       <item>
-                        <widget class="QLabel" name="label_elevation_range">
-                         <property name="text"><string>분석 범위</string></property>
-                         <property name="k_role" stdset="0"><string>sub</string></property>
-                        </widget>
-                       </item>
-                       <item>
-                        <widget class="QRadioButton" name="rb_elevation_range_zone">
-                         <property name="toolTip"><string>아래 구역계 레이어에 걸치는 받아 둔 도엽만으로 분석합니다([수치지형도] 탭에서 구역계로 받은 도곽).</string></property>
-                         <property name="text"><string>구역계 레이어</string></property>
-                         <property name="checked"><bool>true</bool></property>
-                        </widget>
-                       </item>
-                       <item>
-                        <widget class="QRadioButton" name="rb_elevation_range_district">
-                         <property name="toolTip"><string>위 시도·시군구 경계에 걸치는 받아 둔 도엽으로 분석합니다.</string></property>
-                         <property name="text"><string>시군구</string></property>
-                        </widget>
-                       </item>
-                       <item>
-                        <spacer name="horizontalSpacer_elevation_range">
-                         <property name="orientation"><enum>Qt::Horizontal</enum></property>
-                         <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
-                        </spacer>
-                       </item>
-                      </layout>
-                     </item>
-                     <item row="4" column="0" colspan="2">
-                      <widget class="QgsMapLayerComboBox" name="combo_elevation_zone_layer">
-                       <property name="toolTip"><string>분석할 구역계(면) 레이어입니다. 선택한 도형이 있으면 그 도형만 씁니다. 처음에는 [수치지형도] 탭에서 고른 구역계 레이어를 가져옵니다.</string></property>
-                       <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
-                       <property name="minimumContentsLength"><number>4</number></property>
-                      </widget>
-                     </item>
-                     <item row="0" column="0" colspan="2">
+                     <item row="2" column="0" colspan="2">
                       <widget class="QLabel" name="label_elevation_source">
                        <property name="text">
                         <string>자료 선택</string>
@@ -5324,7 +5361,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        </property>
                       </widget>
                      </item>
-                     <item row="1" column="0" colspan="2">
+                     <item row="3" column="0" colspan="2">
                       <widget class="QComboBox" name="combo_elevation_source">
                        <property name="toolTip">
                         <string>VWorld 공간정보 다운로드: 시군구 수치지형도(SHP)를 받아 분석(로그인 필요)&#10;국토지리정보원 수치지형도: [수치지형도] 탭에서 받아 둔 도엽(DXF)의 등고선으로 분석&#10;SHP 파일 선택: 아래에서 고른 선 레이어로 분석</string>
@@ -6779,7 +6816,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                       <property name="verticalSpacing">
                        <number>2</number>
                       </property>
-                      <item row="0" column="0">
+                      <item row="2" column="0">
                        <widget class="QLabel" name="label_farm_province">
                         <property name="text">
                          <string>시도</string>
@@ -6789,7 +6826,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="0" column="1">
+                      <item row="2" column="1">
                        <widget class="QLabel" name="label_farm_district">
                         <property name="text">
                          <string>시군구</string>
@@ -6799,7 +6836,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="1" column="0">
+                      <item row="3" column="0">
                        <widget class="QComboBox" name="combo_farm_province">
                         <property name="sizeAdjustPolicy">
                          <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
@@ -6809,7 +6846,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="1" column="1">
+                      <item row="3" column="1">
                        <widget class="QComboBox" name="combo_farm_district">
                         <property name="toolTip">
                          <string>시도 전체: 시도 파일 그대로 / 시군 선택: 시도 파일에서 그 시군만 잘라 불러옵니다.</string>
@@ -6822,7 +6859,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="0" column="2">
+                      <item row="2" column="2">
 <widget class="QLabel" name="label_farm_crs">
                       <property name="text">
                        <string>좌표계</string>
@@ -6832,7 +6869,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                       </property>
                      </widget>
                       </item>
-                      <item row="1" column="2">
+                      <item row="3" column="2">
 <widget class="QComboBox" name="combo_farm_crs">
                       <property name="sizeAdjustPolicy">
                        <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
@@ -6841,6 +6878,43 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        <number>4</number>
                       </property>
                      </widget>
+                      </item>
+                      <item row="0" column="0" colspan="3">
+                       <layout class="QHBoxLayout" name="horizontalLayout_farm_range">
+                        <property name="spacing"><number>8</number></property>
+                        <item>
+                         <widget class="QRadioButton" name="rb_farm_range_zone">
+                          <property name="toolTip"><string>아래 구역계 레이어가 걸친 시도 자료를 받아 구역계 2.5배 범위(가운데 기준)만 잘라 불러옵니다. 선택한 도형이 있으면 그 도형만 씁니다.</string></property>
+                          <property name="text"><string>구역계 레이어</string></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <widget class="QRadioButton" name="rb_farm_range_canvas">
+                          <property name="toolTip"><string>지금 지도 화면 범위가 걸친 시도 자료를 받아 화면 범위만 잘라 불러옵니다.</string></property>
+                          <property name="text"><string>현재 화면</string></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <widget class="QRadioButton" name="rb_farm_range_district">
+                          <property name="toolTip"><string>위 시도·시군구의 농지·산지 자료를 받습니다.</string></property>
+                          <property name="text"><string>시군구</string></property>
+                          <property name="checked"><bool>true</bool></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <spacer name="horizontalSpacer_farm_range">
+                          <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                          <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+                         </spacer>
+                        </item>
+                       </layout>
+                      </item>
+                      <item row="1" column="0" colspan="3">
+                       <widget class="QgsMapLayerComboBox" name="combo_farm_zone_layer">
+                        <property name="toolTip"><string>받을 구역계(면) 레이어입니다. 선택한 도형이 있으면 그 도형만 씁니다.</string></property>
+                        <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+                        <property name="minimumContentsLength"><number>4</number></property>
+                       </widget>
                       </item>
 </layout>
                     </item>
@@ -7410,7 +7484,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                       <property name="verticalSpacing">
                        <number>2</number>
                       </property>
-                      <item row="0" column="0">
+                      <item row="2" column="0">
                        <widget class="QLabel" name="label_river_province">
                         <property name="text">
                          <string>시도</string>
@@ -7420,7 +7494,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="0" column="1">
+                      <item row="2" column="1">
                        <widget class="QLabel" name="label_river_district">
                         <property name="text">
                          <string>시군구</string>
@@ -7430,7 +7504,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="1" column="0">
+                      <item row="3" column="0">
                        <widget class="QComboBox" name="combo_river_province">
                         <property name="sizeAdjustPolicy">
                          <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
@@ -7440,7 +7514,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="1" column="1">
+                      <item row="3" column="1">
                        <widget class="QComboBox" name="combo_river_district">
                         <property name="toolTip">
                          <string>시군 선택: 받은 시도·전국 파일에서 그 시군만 잘라 불러옵니다. 시도 전체: 시도 파일 그대로(전국 파일은 시도 경계로 자름).</string>
@@ -7453,7 +7527,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="0" column="2">
+                      <item row="2" column="2">
 <widget class="QLabel" name="label_river_crs">
                       <property name="text">
                        <string>좌표계</string>
@@ -7463,7 +7537,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                       </property>
                      </widget>
                       </item>
-                      <item row="1" column="2">
+                      <item row="3" column="2">
 <widget class="QComboBox" name="combo_river_crs">
                       <property name="sizeAdjustPolicy">
                        <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
@@ -7472,6 +7546,43 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        <number>4</number>
                       </property>
                      </widget>
+                      </item>
+                      <item row="0" column="0" colspan="3">
+                       <layout class="QHBoxLayout" name="horizontalLayout_river_range">
+                        <property name="spacing"><number>8</number></property>
+                        <item>
+                         <widget class="QRadioButton" name="rb_river_range_zone">
+                          <property name="toolTip"><string>아래 구역계 레이어가 걸친 시도 자료를 받아 구역계 2.5배 범위(가운데 기준)만 잘라 불러옵니다. 선택한 도형이 있으면 그 도형만 씁니다.</string></property>
+                          <property name="text"><string>구역계 레이어</string></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <widget class="QRadioButton" name="rb_river_range_canvas">
+                          <property name="toolTip"><string>지금 지도 화면 범위가 걸친 시도 자료를 받아 화면 범위만 잘라 불러옵니다.</string></property>
+                          <property name="text"><string>현재 화면</string></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <widget class="QRadioButton" name="rb_river_range_district">
+                          <property name="toolTip"><string>위 시도·시군구의 하천수변 자료를 받습니다.</string></property>
+                          <property name="text"><string>시군구</string></property>
+                          <property name="checked"><bool>true</bool></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <spacer name="horizontalSpacer_river_range">
+                          <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                          <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+                         </spacer>
+                        </item>
+                       </layout>
+                      </item>
+                      <item row="1" column="0" colspan="3">
+                       <widget class="QgsMapLayerComboBox" name="combo_river_zone_layer">
+                        <property name="toolTip"><string>받을 구역계(면) 레이어입니다. 선택한 도형이 있으면 그 도형만 씁니다.</string></property>
+                        <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+                        <property name="minimumContentsLength"><number>4</number></property>
+                       </widget>
                       </item>
 </layout>
                     </item>
@@ -8051,7 +8162,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                       <property name="verticalSpacing">
                        <number>2</number>
                       </property>
-                      <item row="0" column="0">
+                      <item row="2" column="0">
                        <widget class="QLabel" name="label_road_province">
                         <property name="text">
                          <string>시도</string>
@@ -8061,7 +8172,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="0" column="1">
+                      <item row="2" column="1">
                        <widget class="QLabel" name="label_road_district">
                         <property name="text">
                          <string>시군구</string>
@@ -8071,7 +8182,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="1" column="0">
+                      <item row="3" column="0">
                        <widget class="QComboBox" name="combo_road_province">
                         <property name="sizeAdjustPolicy">
                          <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
@@ -8081,7 +8192,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="1" column="1">
+                      <item row="3" column="1">
                        <widget class="QComboBox" name="combo_road_district">
                         <property name="toolTip">
                          <string>시군 선택: 받은 시도·전국 파일에서 그 시군만 잘라 불러옵니다. 시도 전체: 시도 파일 그대로(전국 파일은 시도 경계로 자름).</string>
@@ -8094,7 +8205,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="0" column="2">
+                      <item row="2" column="2">
 <widget class="QLabel" name="label_road_crs">
                       <property name="text">
                        <string>좌표계</string>
@@ -8104,7 +8215,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                       </property>
                      </widget>
                       </item>
-                      <item row="1" column="2">
+                      <item row="3" column="2">
 <widget class="QComboBox" name="combo_road_crs">
                       <property name="sizeAdjustPolicy">
                        <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
@@ -8113,6 +8224,43 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        <number>4</number>
                       </property>
                      </widget>
+                      </item>
+                      <item row="0" column="0" colspan="3">
+                       <layout class="QHBoxLayout" name="horizontalLayout_road_range">
+                        <property name="spacing"><number>8</number></property>
+                        <item>
+                         <widget class="QRadioButton" name="rb_road_range_zone">
+                          <property name="toolTip"><string>아래 구역계 레이어가 걸친 시도 자료를 받아 구역계 2.5배 범위(가운데 기준)만 잘라 불러옵니다. 선택한 도형이 있으면 그 도형만 씁니다.</string></property>
+                          <property name="text"><string>구역계 레이어</string></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <widget class="QRadioButton" name="rb_road_range_canvas">
+                          <property name="toolTip"><string>지금 지도 화면 범위가 걸친 시도 자료를 받아 화면 범위만 잘라 불러옵니다.</string></property>
+                          <property name="text"><string>현재 화면</string></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <widget class="QRadioButton" name="rb_road_range_district">
+                          <property name="toolTip"><string>위 시도·시군구의 도로 자료를 받습니다.</string></property>
+                          <property name="text"><string>시군구</string></property>
+                          <property name="checked"><bool>true</bool></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <spacer name="horizontalSpacer_road_range">
+                          <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                          <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+                         </spacer>
+                        </item>
+                       </layout>
+                      </item>
+                      <item row="1" column="0" colspan="3">
+                       <widget class="QgsMapLayerComboBox" name="combo_road_zone_layer">
+                        <property name="toolTip"><string>받을 구역계(면) 레이어입니다. 선택한 도형이 있으면 그 도형만 씁니다.</string></property>
+                        <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+                        <property name="minimumContentsLength"><number>4</number></property>
+                       </widget>
                       </item>
 </layout>
                     </item>
@@ -8768,7 +8916,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                       <property name="verticalSpacing">
                        <number>2</number>
                       </property>
-                      <item row="0" column="0">
+                      <item row="2" column="0">
                        <widget class="QLabel" name="label_eco_province">
                         <property name="text">
                          <string>시도</string>
@@ -8778,7 +8926,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="0" column="1">
+                      <item row="2" column="1">
                        <widget class="QLabel" name="label_eco_district">
                         <property name="text">
                          <string>시군구</string>
@@ -8788,7 +8936,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="1" column="0">
+                      <item row="3" column="0">
                        <widget class="QComboBox" name="combo_eco_province">
                         <property name="sizeAdjustPolicy">
                          <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
@@ -8798,7 +8946,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="1" column="1">
+                      <item row="3" column="1">
                        <widget class="QComboBox" name="combo_eco_district">
                         <property name="toolTip">
                          <string>시도 전체: 시도 파일 그대로 / 시군 선택: 시군구 경계(VWorld API, Vworld API 탭 인증키 필요)로 잘라 불러옵니다.</string>
@@ -8811,7 +8959,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="0" column="2">
+                      <item row="2" column="2">
                        <widget class="QLabel" name="label_eco_crs">
                         <property name="text">
                          <string>좌표계</string>
@@ -8821,7 +8969,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
-                      <item row="1" column="2">
+                      <item row="3" column="2">
                        <widget class="QComboBox" name="combo_eco_crs">
                         <property name="enabled">
                          <bool>false</bool>
@@ -8835,6 +8983,43 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         <property name="minimumContentsLength">
                          <number>4</number>
                         </property>
+                       </widget>
+                      </item>
+                      <item row="0" column="0" colspan="3">
+                       <layout class="QHBoxLayout" name="horizontalLayout_eco_range">
+                        <property name="spacing"><number>8</number></property>
+                        <item>
+                         <widget class="QRadioButton" name="rb_eco_range_zone">
+                          <property name="toolTip"><string>아래 구역계 레이어 2.5배 범위(가운데 기준)에 걸치는 생태자연도만 받습니다.</string></property>
+                          <property name="text"><string>구역계 레이어</string></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <widget class="QRadioButton" name="rb_eco_range_canvas">
+                          <property name="toolTip"><string>지금 지도 화면 범위에 걸치는 생태자연도만 받습니다.</string></property>
+                          <property name="text"><string>현재 화면</string></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <widget class="QRadioButton" name="rb_eco_range_district">
+                          <property name="toolTip"><string>위 시도·시군구의 생태자연도를 받습니다.</string></property>
+                          <property name="text"><string>시군구</string></property>
+                          <property name="checked"><bool>true</bool></property>
+                         </widget>
+                        </item>
+                        <item>
+                         <spacer name="horizontalSpacer_eco_range">
+                          <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                          <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+                         </spacer>
+                        </item>
+                       </layout>
+                      </item>
+                      <item row="1" column="0" colspan="3">
+                       <widget class="QgsMapLayerComboBox" name="combo_eco_zone_layer">
+                        <property name="toolTip"><string>생태자연도를 받을 구역계(면) 레이어입니다. 선택한 도형이 있으면 그 도형만 씁니다.</string></property>
+                        <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+                        <property name="minimumContentsLength"><number>4</number></property>
                        </widget>
                       </item>
 </layout>
@@ -8868,7 +9053,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                     <item row="2" column="1">
                      <widget class="QComboBox" name="combo_eco_source">
                       <property name="toolTip">
-                       <string>VWorld 파일: 시도 단위 SHP 를 받아 시군 경계로 자름(로그인 필요)&#10;에코뱅크 API: 국립생태원 최신 고시본을 시군 단위로 바로 받음(설정 탭 공공데이터포털 인증키 필요)</string>
+                       <string>공공데이터 API(에코뱅크): 국립생태원 최신 고시본을 시군 단위로 바로 받음(설정 탭 공공데이터포털 인증키 필요)</string>
                       </property>
                       <property name="sizeAdjustPolicy">
                        <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
@@ -9156,64 +9341,6 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                       </property>
                      </widget>
                     </item>
-                    <item row="3" column="0" colspan="2">
-                     <spacer name="verticalSpacer_eco_notice_gap">
-                      <property name="orientation">
-                       <enum>Qt::Vertical</enum>
-                      </property>
-                      <property name="sizeType">
-                       <enum>QSizePolicy::Fixed</enum>
-                      </property>
-                      <property name="sizeHint" stdset="0">
-                       <size>
-                        <width>0</width>
-                        <height>8</height>
-                       </size>
-                      </property>
-                     </spacer>
-                    </item>
-                    <item row="4" column="0">
-                     <widget class="QLabel" name="label_eco_notice_title">
-                      <property name="text">
-                       <string>고시 확인</string>
-                      </property>
-                      <property name="k_role" stdset="0">
-                       <string>sub</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item row="4" column="1">
-                     <widget class="QLabel" name="label_eco_notice">
-                      <property name="toolTip">
-                       <string>[에코뱅크 고시일 확인]을 누르면 에코뱅크(국립생태원)의 시도별 최신 고시일을 읽어 폴더의 VWorld 자료 날짜와 비교합니다.</string>
-                      </property>
-                      <property name="text">
-                       <string>[에코뱅크 고시일 확인]을 누르면 VWorld 자료 날짜와 비교합니다.</string>
-                      </property>
-                      <property name="wordWrap">
-                       <bool>true</bool>
-                      </property>
-                      <property name="openExternalLinks">
-                       <bool>true</bool>
-                      </property>
-                      <property name="k_role" stdset="0">
-                       <string>hint</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item row="5" column="1">
-                     <widget class="QPushButton" name="btn_eco_notice_check">
-                      <property name="toolTip">
-                       <string>에코뱅크 목록을 한 번 검색해(약 7초) 고른 시도의 최신 고시일을 확인합니다.</string>
-                      </property>
-                      <property name="text">
-                       <string>에코뱅크 고시일 확인</string>
-                      </property>
-                      <property name="k_role" stdset="0">
-                       <string>secondary</string>
-                      </property>
-                     </widget>
-                    </item>
                    </layout>
                   </item>
                  </layout>
@@ -9434,6 +9561,19 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        <number>0</number>
                       </property>
                       <item>
+                       <widget class="QRadioButton" name="rb_topo_layer">
+                        <property name="toolTip">
+                         <string>고른 레이어의 선택한 객체(선택이 없으면 레이어 전체)에 걸치는 도엽을 받습니다.</string>
+                        </property>
+                        <property name="text">
+                         <string>구역계 레이어</string>
+                        </property>
+                        <property name="checked">
+                         <bool>false</bool>
+                        </property>
+                       </widget>
+                      </item>
+                      <item>
                        <widget class="QRadioButton" name="rb_topo_canvas">
                         <property name="toolTip">
                          <string>지금 지도 화면에 보이는 범위의 도엽을 받습니다.</string>
@@ -9453,19 +9593,6 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                         <property name="text">
                          <string>시군구</string>
-                        </property>
-                        <property name="checked">
-                         <bool>false</bool>
-                        </property>
-                       </widget>
-                      </item>
-                      <item>
-                       <widget class="QRadioButton" name="rb_topo_layer">
-                        <property name="toolTip">
-                         <string>고른 레이어의 선택한 객체(선택이 없으면 레이어 전체)에 걸치는 도엽을 받습니다.</string>
-                        </property>
-                        <property name="text">
-                         <string>선택 구역계</string>
                         </property>
                         <property name="checked">
                          <bool>false</bool>
@@ -10551,13 +10678,13 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                     <property name="topMargin"><number>0</number></property>
                     <property name="rightMargin"><number>0</number></property>
                     <property name="bottomMargin"><number>0</number></property>
-                    <item row="0" column="0" colspan="2">
+                    <item row="4" column="0" colspan="2">
                      <widget class="QLabel" name="label_building_layer">
                       <property name="text"><string>지적도 레이어</string></property>
                       <property name="k_role" stdset="0"><string>sub</string></property>
                      </widget>
                     </item>
-                    <item row="1" column="0" colspan="2">
+                    <item row="5" column="0" colspan="2">
                      <widget class="QWidget" name="widget_building_layer_row">
                       <layout class="QHBoxLayout" name="horizontalLayout_building_layer_row">
                        <property name="spacing"><number>5</number></property>
@@ -10586,25 +10713,16 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                          </property>
                         </widget>
                        </item>
-                       <item>
-                        <widget class="QPushButton" name="btn_building_load_cadastral">
-                         <property name="minimumSize"><size><width>30</width><height>0</height></size></property>
-                         <property name="maximumSize"><size><width>30</width><height>16777215</height></size></property>
-                         <property name="toolTip">
-                          <string>VWorld 연속지적도 불러오기(현재 지도 화면 범위). 지적도 도구 탭의 [API] 버튼과 같은 기능이며, 불러온 레이어를 이 탭의 지적도 레이어로 바로 선택합니다.</string>
-                         </property>
-                        </widget>
-                       </item>
                       </layout>
                      </widget>
                     </item>
-                    <item row="2" column="0" colspan="2">
+                    <item row="6" column="0" colspan="2">
                      <widget class="QLabel" name="label_building_pnu">
                       <property name="text"><string>PNU 필드</string></property>
                       <property name="k_role" stdset="0"><string>sub</string></property>
                      </widget>
                     </item>
-                    <item row="3" column="0" colspan="2">
+                    <item row="7" column="0" colspan="2">
                      <widget class="QWidget" name="widget_building_pnu_row">
                       <layout class="QHBoxLayout" name="horizontalLayout_building_pnu_row">
                        <property name="spacing"><number>5</number></property>
@@ -10639,20 +10757,20 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                       </layout>
                      </widget>
                     </item>
-                    <item row="4" column="0" colspan="2">
+                    <item row="8" column="0" colspan="2">
                      <spacer name="verticalSpacer_building_gap_0">
                       <property name="orientation"><enum>Qt::Vertical</enum></property>
                       <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>
                       <property name="sizeHint" stdset="0"><size><width>0</width><height>6</height></size></property>
                      </spacer>
                     </item>
-                    <item row="5" column="0" colspan="2">
+                    <item row="9" column="0" colspan="2">
                      <widget class="QLabel" name="label_building_source">
                       <property name="text"><string>자료 선택</string></property>
                       <property name="k_role" stdset="0"><string>sub</string></property>
                      </widget>
                     </item>
-                    <item row="6" column="0" colspan="2">
+                    <item row="10" column="0" colspan="2">
                      <widget class="QComboBox" name="combo_building_source">
                       <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
                       <property name="minimumContentsLength"><number>6</number></property>
@@ -10663,20 +10781,20 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                       <item><property name="text"><string>건축물정보 (VWorld 2D 건물 도형)</string></property></item>
                      </widget>
                     </item>
-                    <item row="7" column="0" colspan="2">
+                    <item row="11" column="0" colspan="2">
                      <spacer name="verticalSpacer_building_gap_1">
                       <property name="orientation"><enum>Qt::Vertical</enum></property>
                       <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>
                       <property name="sizeHint" stdset="0"><size><width>0</width><height>6</height></size></property>
                      </spacer>
                     </item>
-                    <item row="8" column="0" colspan="2">
+                    <item row="0" column="0" colspan="2">
                      <widget class="QLabel" name="label_building_target">
                       <property name="text"><string>조회 대상</string></property>
                       <property name="k_role" stdset="0"><string>sub</string></property>
                      </widget>
                     </item>
-                    <item row="9" column="0" colspan="2">
+                    <item row="1" column="0" colspan="2">
                      <widget class="QWidget" name="widget_building_target">
                       <layout class="QHBoxLayout" name="horizontalLayout_building_target">
                        <property name="spacing"><number>10</number></property>
@@ -10685,9 +10803,15 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        <property name="rightMargin"><number>0</number></property>
                        <property name="bottomMargin"><number>0</number></property>
                        <item>
+                        <widget class="QRadioButton" name="rb_building_range_zone">
+                         <property name="toolTip"><string>아래 구역계(면) 레이어에 걸친 필지를 조회합니다. 선택한 도형이 있으면 그 도형만 씁니다.</string></property>
+                         <property name="text"><string>구역계 레이어</string></property>
+                        </widget>
+                       </item>
+                       <item>
                         <widget class="QRadioButton" name="radio_building_extent">
                          <property name="toolTip"><string>지금 지도 화면에 걸친 필지를 모두 조회합니다.</string></property>
-                         <property name="text"><string>현재화면 필지</string></property>
+                         <property name="text"><string>현재 화면</string></property>
                          <property name="checked"><bool>true</bool></property>
                         </widget>
                        </item>
@@ -10705,6 +10829,20 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        </item>
                       </layout>
                      </widget>
+                    </item>
+                    <item row="2" column="0" colspan="2">
+                     <widget class="QgsMapLayerComboBox" name="combo_building_zone_layer">
+                      <property name="toolTip"><string>조회할 구역계(면) 레이어입니다. 선택한 도형이 있으면 그 도형만 씁니다.</string></property>
+                      <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+                      <property name="minimumContentsLength"><number>4</number></property>
+                     </widget>
+                    </item>
+                    <item row="3" column="0" colspan="2">
+                     <spacer name="verticalSpacer_building_gap_range">
+                      <property name="orientation"><enum>Qt::Vertical</enum></property>
+                      <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>
+                      <property name="sizeHint" stdset="0"><size><width>0</width><height>6</height></size></property>
+                     </spacer>
                     </item>
                    </layout>
                   </item>
@@ -11272,12 +11410,26 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                    <property name="checked"><bool>true</bool></property>
                   </widget>
                  </item>
+                 <item row="2" column="0">
+                  <widget class="QCheckBox" name="cb_zone_plan">
+                   <property name="toolTip"><string>VWorld API(인증키)로 용도지역·용도지구·도시계획시설·지구단위계획구역을 받아 구역계 안 면적을 나눕니다.</string></property>
+                   <property name="text"><string>관리계획</string></property>
+                   <property name="checked"><bool>true</bool></property>
+                  </widget>
+                 </item>
+                 <item row="2" column="1">
+                  <widget class="QCheckBox" name="cb_zone_building">
+                   <property name="toolTip"><string>그림은 VWorld 건축물정보 도형, 표는 구역계에 걸친 필지의 건축물대장(공공데이터포털 인증키) 주용도별 동 수입니다.</string></property>
+                   <property name="text"><string>건축물 용도</string></property>
+                   <property name="checked"><bool>true</bool></property>
+                  </widget>
+                 </item>
                    </layout>
                   </item>
                   <item>
                    <widget class="QLabel" name="label_zone_note">
                     <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Preferred"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
-                    <property name="text"><string>구역계만 고르면 VWorld 자료를 알아서 받아 구역계로 자르고, 면적표와 조판(A4, 한 장에 두 주제)을 만듭니다. 지적도·소유자는 VWorld API 인증키, 표고·농지산지·생태자연도는 받아 둔 파일이 없을 때 브이월드 로그인이 필요합니다.</string></property>
+                    <property name="text"><string>구역계만 고르면 VWorld 자료를 알아서 받아 구역계 안 면적표와 보고서 형식 조판(A4, 한 장에 한 주제 · 그림은 주변까지 + 지적 백판)을 만듭니다. 지적도·소유자·관리계획은 VWorld API 인증키, 건축물대장은 공공데이터포털 인증키, 표고·농지산지·생태자연도는 받아 둔 파일이 없을 때 브이월드 로그인이 필요합니다.</string></property>
                     <property name="wordWrap"><bool>true</bool></property>
                     <property name="k_role" stdset="0"><string>hint</string></property>
                    </widget>

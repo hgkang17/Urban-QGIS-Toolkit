@@ -44,11 +44,21 @@ def search_entries():
     return entries
 
 
-def find_regions(query, labels, limit=SEARCH_LIMIT):
+def search_keys(entries):
+    keys = {}
+    for label, (province, _name) in entries.items():
+        entry = province_entry(province)
+        aliases = (entry[1] + (entry[4],)) if entry is not None else ()
+        keys[label] = " ".join((label,) + tuple(aliases))
+    return keys
+
+
+def find_regions(query, labels, limit=SEARCH_LIMIT, keys=None):
     words = query.split()
     if not words:
         return []
-    found = [label for label in labels if all(word in label for word in words)]
+    keys = keys or {}
+    found = [label for label in labels if all(word in keys.get(label, label) for word in words)]
     return found[:limit] if limit else found
 
 
@@ -89,13 +99,21 @@ POPUP_STYLE = (
 VISIBLE_ROWS = 12
 
 
+PLACEHOLDERS = {
+    "district": "시군구 검색 (예: 장안구)",
+    "province": "시도·시군구 검색 (예: 경북, 과천)",
+}
+
+
 class RegionSearchPopup(QtWidgets.QFrame):
 
-    def __init__(self, owner):
-        super().__init__(owner.district_combo,
+    def __init__(self, owner, combo=None, kind="district"):
+        combo = combo if combo is not None else owner.district_combo
+        super().__init__(combo,
                          QtCore.Qt.WindowType.Tool | QtCore.Qt.WindowType.FramelessWindowHint)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_InputMethodEnabled, True)
         self.owner = owner
+        self.combo = combo
         self.setObjectName("region_search_popup")
         self.setStyleSheet(POPUP_STYLE)
         layout = QtWidgets.QVBoxLayout(self)
@@ -103,10 +121,10 @@ class RegionSearchPopup(QtWidgets.QFrame):
         layout.setSpacing(4)
         self.edit = QtWidgets.QLineEdit(self)
         self.edit.setObjectName("input_region_search")
-        self.edit.setPlaceholderText("시군구 검색 (예: 장안구)")
+        self.edit.setPlaceholderText(PLACEHOLDERS[kind])
         self.edit.setToolTip(
-            "시군구 이름 일부를 넣으면 전국에서 찾아 보여 줍니다. 고르면 시도·시군구 칸을 함께 맞춥니다."
-            " (예: 과천, 장안구, 경기 광주)"
+            "시도·시군구 이름 일부를 넣으면 전국에서 찾아 보여 줍니다. 고르면 시도·시군구 칸을 함께 맞춥니다."
+            " (예: 경북, 과천, 장안구, 경기 광주)"
         )
         self.edit.setClearButtonEnabled(True)
         self.edit.setStyleSheet(SEARCH_STYLE)
@@ -122,7 +140,7 @@ class RegionSearchPopup(QtWidgets.QFrame):
         QtWidgets.QApplication.instance().focusChanged.connect(self._on_focus_changed)
 
     def open(self):
-        combo = self.owner.district_combo
+        combo = self.combo
         self.edit.clear()
         self._refill("")
         row_height = max(self.list.sizeHintForRow(0), combo.fontMetrics().height() + 4)
@@ -155,20 +173,20 @@ class RegionSearchPopup(QtWidgets.QFrame):
     def keyPressEvent(self, event):
         if event.key() == QtCore.Qt.Key.Key_Escape:
             self.hide()
-            self.owner.district_combo.setFocus()
+            self.combo.setFocus()
             return
         super().keyPressEvent(event)
 
     def _refill(self, text):
         self.list.clear()
-        found = find_regions(text, self.owner.entries)
+        found = find_regions(text, self.owner.entries, keys=self.owner.keys)
         self.searching = bool(text.split())
         if self.searching:
             self.list.addItems(found)
             if found:
                 self.list.setCurrentRow(0)
             return
-        combo = self.owner.district_combo
+        combo = self.combo
         self.list.addItems([combo.itemText(row) for row in range(combo.count())])
         if combo.currentIndex() >= 0:
             self.list.setCurrentRow(combo.currentIndex())
@@ -183,7 +201,7 @@ class RegionSearchPopup(QtWidgets.QFrame):
         if self.searching:
             self.owner.apply(text)
         else:
-            self.owner.district_combo.setCurrentIndex(row)
+            self.combo.setCurrentIndex(row)
 
     def eventFilter(self, watched, event):
         if watched is self.edit and event.type() == QtCore.QEvent.Type.KeyPress:
@@ -203,21 +221,26 @@ class RegionSearch(QtCore.QObject):
         self.district_combo = district_combo
         self.before_apply = before_apply
         self.entries = search_entries()
+        self.keys = search_keys(self.entries)
         self.popup = RegionSearchPopup(self)
+        self.province_popup = RegionSearchPopup(self, province_combo, "province")
+        self.popups = {district_combo: self.popup, province_combo: self.province_popup}
         district_combo.installEventFilter(self)
+        province_combo.installEventFilter(self)
 
     def eventFilter(self, watched, event):
-        if watched is self.district_combo and self.district_combo.isEnabled():
+        popup = self.popups.get(watched)
+        if popup is not None and watched.isEnabled():
             kind = event.type()
             if kind == QtCore.QEvent.Type.MouseButtonPress and event.button() == QtCore.Qt.MouseButton.LeftButton:
-                self.popup.open()
+                popup.open()
                 return True
             if kind == QtCore.QEvent.Type.KeyPress:
                 key = event.key()
                 alt = bool(event.modifiers() & QtCore.Qt.KeyboardModifier.AltModifier)
                 if key in (QtCore.Qt.Key.Key_F4, QtCore.Qt.Key.Key_Space) or (
                         alt and key in (QtCore.Qt.Key.Key_Down, QtCore.Qt.Key.Key_Up)):
-                    self.popup.open()
+                    popup.open()
                     return True
         return super().eventFilter(watched, event)
 

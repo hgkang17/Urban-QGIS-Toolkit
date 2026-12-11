@@ -1,10 +1,13 @@
 
+import hashlib
 import json
 import os
+import threading
 
 from osgeo import ogr
 
 from qgis.core import (
+    Qgis,
     QgsCoordinateReferenceSystem,
     QgsFeature,
     QgsField,
@@ -16,7 +19,7 @@ from qgis.core import (
     QgsVectorLayer,
     QgsWkbTypes,
 )
-from qgis.PyQt import QtCore, QtWidgets
+from qgis.PyQt import QtCore, QtGui, QtWidgets
 
 from .city_bbox_data import CITY_BBOX
 from . import continuous_theme_file as theme
@@ -29,6 +32,76 @@ OWNER_FIELD = "소유_소유대분류"
 CONTOUR_MARGIN = 200.0
 POLL_MS = 400
 MAX_SPLIT_DEPTH = 4
+VIEW_MARGIN_RATIO = 0.4
+VIEW_MARGIN_MIN = 200.0
+VIEW_MARGIN_MAX = 1500.0
+DATA_GROW_RATIO = 0.15
+
+PLAN_THEMES = (
+    ("zoning", "용도지역", ("LT_C_UQ111", "LT_C_UQ112", "LT_C_UQ113", "LT_C_UQ114"), "uname"),
+    ("use_district", "용도지구",
+     ("LT_C_UQ121", "LT_C_UQ123", "LT_C_UQ124", "LT_C_UQ125", "LT_C_UQ126", "LT_C_UQ128", "LT_C_UQ129", "LT_C_UQ130"),
+     "uname"),
+    ("facility", "도시계획시설",
+     ("LT_C_UPISUQ151", "LT_C_UPISUQ152", "LT_C_UPISUQ153", "LT_C_UPISUQ154", "LT_C_UPISUQ155",
+      "LT_C_UPISUQ156", "LT_C_UPISUQ157", "LT_C_UPISUQ158"), "atrb_se"),
+    ("unit_plan", "지구단위계획구역", ("LT_C_UPISUQ161",), "atrb_se"),
+)
+
+
+def view_margin(rect):
+    side = max(rect.width(), rect.height())
+    return min(VIEW_MARGIN_MAX, max(VIEW_MARGIN_MIN, side * VIEW_MARGIN_RATIO))
+
+
+def view_rect(zone, zone_crs):
+    from .zone_report_file import MAP_ASPECT, transformed
+
+    rect = transformed(zone, zone_crs, WORK_CRS).boundingBox()
+    margin = view_margin(rect)
+    rect = rect.buffered(margin)
+    width, height = rect.width(), rect.height()
+    if width < height * MAP_ASPECT:
+        width = height * MAP_ASPECT
+    else:
+        height = width / MAP_ASPECT
+    center = rect.center()
+    return QgsRectangle(center.x() - width / 2, center.y() - height / 2,
+                        center.x() + width / 2, center.y() + height / 2), margin
+
+
+def data_rect(view):
+    return view.buffered(max(view.width(), view.height()) * DATA_GROW_RATIO)
+
+
+def run_blocking(func, *args, on_tick=None, **kwargs):
+    box = {}
+
+    def work():
+        try:
+            box["value"] = func(*args, **kwargs)
+        except BaseException as error:
+            box["error"] = error
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    while thread.is_alive():
+        QtWidgets.QApplication.processEvents()
+        if on_tick is not None:
+            on_tick()
+        thread.join(0.05)
+    if on_tick is not None:
+        on_tick()
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
+def stable_color(text):
+    digest = hashlib.md5(text.encode("utf-8")).digest()
+    from qgis.PyQt import QtGui
+
+    return QtGui.QColor.fromHsv(digest[0] * 359 // 255, 110 + digest[1] % 80, 200 + digest[2] % 50).name()
 
 
 def resolve_region(sido, name):
@@ -99,7 +172,7 @@ def fetch_features(api_key, code, rect, fetch):
     return features, total
 
 
-def zone_region_codes(zone_4326, api_key, fetch):
+def zone_region_codes(zone_4326, api_key, fetch, shapes=None):
     candidates = bbox_candidates(zone_4326)
     if api_key:
         try:
@@ -108,8 +181,11 @@ def zone_region_codes(zone_4326, api_key, fetch):
             for feature in features:
                 props = {str(k).lower(): v for k, v in (feature.get("properties") or {}).items()}
                 code = str(props.get("sig_cd") or "").strip()
-                if code and geometry_from_geojson(feature.get("geometry")).intersects(zone_4326):
+                shape = geometry_from_geojson(feature.get("geometry"))
+                if code and shape.intersects(zone_4326):
                     codes.append(code)
+                    if shapes is not None:
+                        shapes.append(shape)
             if codes:
                 return codes, "VWorld 시군구 경계"
         except Exception as error:
@@ -117,9 +193,9 @@ def zone_region_codes(zone_4326, api_key, fetch):
     return candidates, "시군구 경계 사각형"
 
 
-def fetch_cadastral_features(api_key, zone_4326, fetch, rect=None, depth=0, progress=None):
+def fetch_cadastral_features(api_key, zone_4326, fetch, rect=None, depth=0, progress=None, code=CADASTRAL_CODE):
     rect = rect or zone_4326.boundingBox()
-    features, total = fetch_features(api_key, CADASTRAL_CODE, rect, fetch)
+    features, total = fetch_features(api_key, code, rect, fetch)
     if progress:
         progress(len(features))
     if total <= len(features) or depth >= MAX_SPLIT_DEPTH:
@@ -135,8 +211,8 @@ def fetch_cadastral_features(api_key, zone_4326, fetch, rect=None, depth=0, prog
     for quarter in quarters:
         if not QgsGeometry.fromRect(quarter).intersects(zone_4326):
             continue
-        for feature in fetch_cadastral_features(api_key, zone_4326, fetch, quarter, depth + 1, progress):
-            key = feature_pnu(feature) or id(feature)
+        for feature in fetch_cadastral_features(api_key, zone_4326, fetch, quarter, depth + 1, progress, code):
+            key = feature_pnu(feature) or feature.get("id") or id(feature)
             if key in seen:
                 continue
             seen.add(key)
@@ -222,6 +298,216 @@ def save_layer(layer, gpkg_path, layer_name, title):
     return saved
 
 
+def _prop(props, name):
+    for key, value in props.items():
+        if str(key).lower() == name:
+            return None if value is None else str(value).strip()
+    return None
+
+
+def plan_class(props, field):
+    from .dict_DB import kcode_dict, kcode_dict_Reverse
+
+    if field == "uname":
+        name = _prop(props, "uname") or ""
+        return kcode_dict_Reverse.get(name, ""), name
+    code = _prop(props, "atrb_se") or ""
+    return code, kcode_dict.get(code, "") or _prop(props, "dgm_nm") or code
+
+
+def plan_color(code, name):
+    from qgis.core import QgsApplication, QgsSymbol
+    from .dict_DB import STYLES_RANDOM, STYLES_dict
+    from .symbol_style_utils import build_symbol_from_style
+
+    key = f"{code} {name}".strip()
+    if code and code[:3] not in STYLES_RANDOM and key in STYLES_dict:
+        try:
+            symbol = QgsSymbol.defaultSymbol(QgsWkbTypes.PolygonGeometry)
+            symbol.deleteSymbolLayer(0)
+            build_symbol_from_style(symbol, dict(STYLES_dict[key]), QgsApplication.symbolLayerRegistry())
+            return symbol.color().name()
+        except Exception:
+            pass
+    return stable_color(name or code or "?")
+
+
+def plan_symbol(code, name):
+    from qgis.core import QgsApplication, QgsFillSymbol, QgsSymbol
+    from .dict_DB import STYLES_RANDOM, STYLES_dict
+    from .symbol_style_utils import build_symbol_from_style
+
+    key = f"{code} {name}".strip()
+    if code and code[:3] not in STYLES_RANDOM and key in STYLES_dict:
+        try:
+            symbol = QgsSymbol.defaultSymbol(QgsWkbTypes.PolygonGeometry)
+            symbol.deleteSymbolLayer(0)
+            build_symbol_from_style(symbol, dict(STYLES_dict[key]), QgsApplication.symbolLayerRegistry())
+            if symbol.symbolLayerCount():
+                return symbol
+        except Exception:
+            pass
+    return QgsFillSymbol.createSimple({"color": stable_color(name or code or "?"), "outline_color": "#606060",
+                                       "outline_width": "0.15"})
+
+
+def plan_layer(features, field, title):
+    from qgis.core import QgsCategorizedSymbolRenderer, QgsCoordinateTransform, QgsFillSymbol, QgsRendererCategory
+
+    layer = QgsVectorLayer(f"MultiPolygon?crs={WORK_CRS.authid()}", title, "memory")
+    provider = layer.dataProvider()
+    provider.addAttributes([QgsField("코드", QtCore.QMetaType.Type.QString),
+                            QgsField("분류명", QtCore.QMetaType.Type.QString)]
+                           + [QgsField(name, QtCore.QMetaType.Type.QString) for name in ROAD_STAMP_FIELDS])
+    layer.updateFields()
+    transform = QgsCoordinateTransform(WGS84, WORK_CRS, QgsProject.instance())
+    rows, names = [], {}
+    for feature in features:
+        geometry = geometry_from_geojson(feature.get("geometry"))
+        if geometry.isEmpty():
+            continue
+        code, name = plan_class(feature.get("properties") or {}, field)
+        if not name:
+            continue
+        geometry.transform(transform)
+        geometry.convertToMultiType()
+        row = QgsFeature(layer.fields())
+        row.setGeometry(geometry)
+        props = feature.get("properties") or {}
+        row.setAttributes([code, name] + [_prop(props, field_name) for field_name in ROAD_STAMP_FIELDS])
+        rows.append(row)
+        names.setdefault(name, code)
+    provider.addFeatures(rows)
+    layer.updateExtents()
+    categories = []
+    for name in sorted(names, key=lambda item: (names[item], item)):
+        categories.append(QgsRendererCategory(name, plan_symbol(names[name], name), name))
+    layer.setRenderer(QgsCategorizedSymbolRenderer("분류명", categories))
+    return layer
+
+
+ROAD_STAMP_FIELDS = ("grad_se", "pmi_nam", "road_ty", "road_no")
+ROAD_STAMP_EXPRESSION = (
+    "CASE WHEN coalesce(\"road_no\", '') <> '' THEN "
+    "coalesce(\"grad_se\", '') || '(' || left(coalesce(\"pmi_nam\", ''), 1) || ')' || '\n' || "
+    "coalesce(\"road_ty\", '') || '-' || \"road_no\" END"
+)
+STAMP_FONT_SIZE = 7
+
+
+def _stamp_format(color, background):
+    from qgis.core import QgsTextFormat
+
+    text = QgsTextFormat()
+    text.setFont(QtGui.QFont("Malgun Gothic"))
+    text.setSize(STAMP_FONT_SIZE)
+    text.setSizeUnit(Qgis.RenderUnit.Points)
+    text.setColor(QtGui.QColor(color))
+    text.setBackground(background)
+    return text
+
+
+def zoning_stamp_labeling():
+    from qgis.core import QgsPalLayerSettings, QgsTextBackgroundSettings, QgsVectorLayerSimpleLabeling
+
+    box = QgsTextBackgroundSettings()
+    box.setEnabled(True)
+    box.setType(QgsTextBackgroundSettings.ShapeType.ShapeRectangle)
+    box.setSizeType(QgsTextBackgroundSettings.SizeType.SizeBuffer)
+    box.setSize(QtCore.QSizeF(1.2, 0.6))
+    box.setSizeUnit(Qgis.RenderUnit.Millimeters)
+    box.setFillColor(QtGui.QColor(255, 255, 255))
+    box.setStrokeColor(QtGui.QColor(0, 0, 0))
+    box.setStrokeWidth(0.26)
+    box.setStrokeWidthUnit(Qgis.RenderUnit.Millimeters)
+    settings = QgsPalLayerSettings()
+    settings.fieldName = "분류명"
+    settings.placement = Qgis.LabelPlacement.Horizontal
+    settings.setFormat(_stamp_format("#000000", box))
+    return QgsVectorLayerSimpleLabeling(settings)
+
+
+def road_stamp_labeling():
+    from qgis.core import (QgsMarkerSymbol, QgsPalLayerSettings, QgsSimpleMarkerSymbolLayer,
+                           QgsSimpleMarkerSymbolLayerBase, QgsTextBackgroundSettings, QgsVectorLayerSimpleLabeling)
+
+    marker = QgsMarkerSymbol()
+    marker.deleteSymbolLayer(0)
+    circle = QgsSimpleMarkerSymbolLayer()
+    circle.setColor(QtGui.QColor(255, 255, 255))
+    circle.setStrokeColor(QtGui.QColor("blue"))
+    marker.appendSymbolLayer(circle)
+    bar = QgsSimpleMarkerSymbolLayer()
+    bar.setShape(QgsSimpleMarkerSymbolLayerBase.Shape.Line)
+    bar.setAngle(90)
+    bar.setColor(QtGui.QColor("blue"))
+    bar.setStrokeColor(QtGui.QColor("blue"))
+    marker.appendSymbolLayer(bar)
+    background = QgsTextBackgroundSettings()
+    background.setEnabled(True)
+    background.setType(QgsTextBackgroundSettings.ShapeType.ShapeMarkerSymbol)
+    background.setSizeType(QgsTextBackgroundSettings.SizeType.SizeBuffer)
+    background.setSize(QtCore.QSizeF(1.5, 1.5))
+    background.setSizeUnit(Qgis.RenderUnit.Millimeters)
+    background.setMarkerSymbol(marker)
+    settings = QgsPalLayerSettings()
+    settings.fieldName = ROAD_STAMP_EXPRESSION
+    settings.isExpression = True
+    settings.multilineAlign = Qgis.LabelMultiLineAlignment.Center
+    settings.placement = Qgis.LabelPlacement.Horizontal
+    settings.setFormat(_stamp_format("#0000ff", background))
+    return QgsVectorLayerSimpleLabeling(settings)
+
+
+def building_layer(features, title):
+    from qgis.core import QgsCategorizedSymbolRenderer, QgsCoordinateTransform, QgsFillSymbol, QgsRendererCategory
+    from . import vworld_building_api as vapi
+
+    layer = QgsVectorLayer(f"MultiPolygon?crs={WORK_CRS.authid()}", title, "memory")
+    provider = layer.dataProvider()
+    provider.addAttributes([QgsField("주용도", QtCore.QMetaType.Type.QString),
+                            QgsField("건물명", QtCore.QMetaType.Type.QString)])
+    layer.updateFields()
+    transform = QgsCoordinateTransform(WGS84, WORK_CRS, QgsProject.instance())
+    rows, uses = [], set()
+    for feature in features:
+        geometry = geometry_from_geojson(feature.get("geometry"))
+        if geometry.isEmpty():
+            continue
+        row_values = vapi.building_row(feature, None)
+        use = row_values.get("주용도") or "미분류"
+        geometry.transform(transform)
+        geometry.convertToMultiType()
+        row = QgsFeature(layer.fields())
+        row.setGeometry(geometry)
+        row.setAttributes([use, row_values.get("건물명")])
+        rows.append(row)
+        uses.add(use)
+    provider.addFeatures(rows)
+    layer.updateExtents()
+    categories = [
+        QgsRendererCategory(use, QgsFillSymbol.createSimple(
+            {"color": building_use_color(use), "outline_color": "#505050", "outline_width": "0.1"}), use)
+        for use in sorted(uses)
+    ]
+    layer.setRenderer(QgsCategorizedSymbolRenderer("주용도", categories))
+    return layer
+
+
+BUILDING_USE_COLORS = {
+    "단독주택": "#f6d26b", "공동주택": "#f0a542", "제1종근린생활시설": "#f28a8a", "제2종근린생활시설": "#e8627a",
+    "판매시설": "#d94b8c", "업무시설": "#8f7fd6", "숙박시설": "#b38ad9", "공장": "#7f9fb5",
+    "창고시설": "#9cb3c4", "위험물저장및처리시설": "#6c7f8f", "동물및식물관련시설": "#a7d17f",
+    "교육연구시설": "#6fb3e0", "노유자시설": "#8fd0c8", "종교시설": "#c9a27a", "의료시설": "#78c6a3",
+    "문화및집회시설": "#c78fd1", "운동시설": "#8fcf8f", "자동차관련시설": "#b0b0b0",
+    "자원순환관련시설": "#8a9a7a", "미분류": "#d0d0d0",
+}
+
+
+def building_use_color(use):
+    return BUILDING_USE_COLORS.get((use or "").replace(" ", ""), stable_color(use or "미분류"))
+
+
 def renderer_codes(layer):
     from qgis.core import QgsCategorizedSymbolRenderer
 
@@ -285,6 +571,13 @@ class ZoneAutoPipeline(QtCore.QObject):
         from .zone_report_file import transformed
 
         self.zone_4326 = transformed(zone, zone_crs, WGS84)
+        self.zone, self.zone_crs = zone, zone_crs
+        view_5186, self.view_margin = view_rect(zone, zone_crs)
+        self.view_4326 = transformed(QgsGeometry.fromRect(data_rect(view_5186)), WORK_CRS, WGS84)
+        self.view_5186 = view_5186
+        self.region_shapes = []
+        self.zone_pnus = set()
+        self._cancel_event = threading.Event()
         self.sources = {}
         self.notes = []
         self.regions = []
@@ -296,6 +589,7 @@ class ZoneAutoPipeline(QtCore.QObject):
         self._timer.setInterval(POLL_MS)
         self._timer.timeout.connect(self._poll)
         self._busy_tab = None
+        self._posted = None
         self._download_task = None
 
     def api_key(self):
@@ -305,14 +599,29 @@ class ZoneAutoPipeline(QtCore.QObject):
     def logged_in(self):
         return bool(getattr(self.dock, "vworld_context", None))
 
+    def _post(self, percent, text):
+        self._posted = (percent, text)
+
+    def _threaded(self, func, *args, **kwargs):
+        def tick():
+            if getattr(self, "_posted", None) is not None:
+                percent, text = self._posted
+                self._posted = None
+                self.report(percent, text)
+
+        return run_blocking(func, *args, on_tick=tick, **kwargs)
+
     def note(self, title, reason):
         self.notes.append((title, reason))
         print(f"[종합분석] {title} 건너뜀: {reason}")
 
     def start(self):
         steps = [(5, "시군구", "구역계가 걸친 시군구 찾는 중...", self.step_regions)]
-        if "cadastral" in self.wanted:
-            steps.append((10, "지목·소유자", "VWorld 연속지적도 받는 중...", self.step_cadastral))
+        steps.append((10, "지목·소유자", "VWorld 연속지적도 받는 중...", self.step_cadastral))
+        if "plan" in self.wanted:
+            steps.append((22, "관리계획", "VWorld 관리계획(용도지역·지구·시설·지구단위) 받는 중...", self.step_plan))
+        if "building" in self.wanted:
+            steps.append((26, "건축물", "건축물 정보 받는 중...", self.step_building))
         if "elevation" in self.wanted:
             steps.append((30, "표고·경사", "수치지형도 준비 중...", self.step_elevation))
         if "farm" in self.wanted:
@@ -324,6 +633,7 @@ class ZoneAutoPipeline(QtCore.QObject):
 
     def cancel(self):
         self.cancelled = True
+        self._cancel_event.set()
         from .vworld_login import cancel_download_task
 
         if self._download_task is not None:
@@ -338,7 +648,7 @@ class ZoneAutoPipeline(QtCore.QObject):
             return
         percent, title, text, step = self._steps.pop(0)
         self._step_title = title
-        if title in ("시군구", "지목·소유자") or not self.regions_failed:
+        if title in ("시군구", "지목·소유자", "관리계획", "건축물") or not self.regions_failed:
             self.report(percent, text)
             try:
                 step()
@@ -370,7 +680,9 @@ class ZoneAutoPipeline(QtCore.QObject):
             QtCore.QTimer.singleShot(0, self._next)
 
     def step_regions(self):
-        codes, basis = zone_region_codes(self.zone_4326, self.api_key(), self.fetch)
+        self.region_shapes = []
+        codes, basis = self._threaded(zone_region_codes, self.zone_4326, self.api_key(), self.fetch,
+                                      self.region_shapes)
         self.regions = regions_from_codes(codes)
         names = ", ".join(f"{r['sido']} {r['name']}" for r in self.regions) or "없음"
         self.report(None, f"구역계가 걸친 시군구({basis}): {names}")
@@ -381,33 +693,41 @@ class ZoneAutoPipeline(QtCore.QObject):
 
     def step_cadastral(self):
         key = self.api_key()
+        wanted = "cadastral" in self.wanted
         if not key:
-            self.note("지목·소유자", "VWorld API 인증키가 없습니다(설정 탭)")
+            self.note("지목·소유자" if wanted else "지적 백판", "VWorld API 인증키가 없습니다(설정 탭)")
             self._next()
             return
         count = [0]
 
         def progress(added):
             count[0] += added
-            self.report(None, f"VWorld 연속지적도 받는 중... {count[0]:,}필지")
-            QtWidgets.QApplication.processEvents()
+            self._post(None, f"VWorld 연속지적도 받는 중... {count[0]:,}필지 (구역계 주변까지 · 백판)")
 
-        features = fetch_cadastral_features(key, self.zone_4326, self.fetch, progress=progress)
+        features = self._threaded(fetch_cadastral_features, key, self.view_4326, self.fetch, progress=progress)
+        base = cadastral_layer(features, self.view_4326)
+        if base.featureCount():
+            self.sources["base"] = [save_layer(base, os.path.join(self.folder, "연속지적도.gpkg"), "base",
+                                               f"지적 백판 ({self.zone_title})")]
         layer = cadastral_layer(features, self.zone_4326)
         if layer.featureCount() == 0:
-            self.note("지목·소유자", "구역계 안에 연속지적도 필지가 없습니다")
+            if wanted:
+                self.note("지목·소유자", "구역계 안에 연속지적도 필지가 없습니다")
             self._next()
             return
         pnus = {str(f["pnu"] or "") for f in layer.getFeatures()} if layer.fields().indexOf("pnu") >= 0 else set()
+        self.zone_pnus = {pnu for pnu in pnus if len(pnu) == 19}
+        if not wanted:
+            self._next()
+            return
         self.report(18, f"소유자 조회 중... {len(pnus):,}필지 (VWorld 토지소유정보)")
 
         def owner_progress(query_index, query_total, page_number, page_total, record_count):
-            self.report(None, f"소유자 조회 중... {query_index}/{query_total}묶음 · 응답 {record_count:,}건")
-            QtWidgets.QApplication.processEvents()
+            self._post(None, f"소유자 조회 중... {query_index}/{query_total}묶음 · 응답 {record_count:,}건")
 
         owners = {}
         try:
-            owners = owner_categories(key, pnus, progress=owner_progress)
+            owners = self._threaded(owner_categories, key, pnus, progress=owner_progress)
         except Exception as error:
             self.note("소유자", f"소유정보 조회 실패: {error}")
         layer = cadastral_layer(features, self.zone_4326, owners)
@@ -416,6 +736,95 @@ class ZoneAutoPipeline(QtCore.QObject):
         if not owners:
             saved.setCustomProperty("k_auto/zone_no_owner", True)
         self.sources["cadastral"] = [saved]
+        self._next()
+
+    def step_plan(self):
+        key = self.api_key()
+        if not key:
+            self.note("관리계획", "VWorld API 인증키가 없습니다(설정 탭)")
+            self._next()
+            return
+        gpkg = os.path.join(self.folder, "관리계획.gpkg")
+        area = QgsGeometry.unaryUnion(self.region_shapes) if self.region_shapes else self.view_4326
+        if area is None or area.isEmpty():
+            area = self.view_4326
+        for theme_key, title, codes, field in PLAN_THEMES:
+            if self.cancelled:
+                break
+            features = []
+            for code in codes:
+                self.report(None, f"관리계획: {title} 받는 중... ({code}, 시군구 전체)")
+                QtWidgets.QApplication.processEvents()
+                try:
+                    features += self._threaded(fetch_cadastral_features, key, area, self.fetch, code=code)
+                except Exception as error:
+                    print(f"[종합분석] {title} {code} 받기 실패: {error}")
+            layer = plan_layer(features, field, title)
+            renderer = layer.renderer()
+            saved = save_layer(layer, gpkg, theme_key, f"{title} ({self.zone_title})")
+            saved.setRenderer(renderer.clone())
+            stamp = {"zoning": zoning_stamp_labeling, "facility": road_stamp_labeling}.get(theme_key)
+            if stamp is not None:
+                saved.setLabeling(stamp())
+                saved.setLabelsEnabled(True)
+            self.sources[theme_key] = [saved]
+        self._next()
+
+    def step_building(self):
+        from . import building_register_api as api
+        from . import vworld_building_api as vapi
+
+        key = self.api_key()
+        if key:
+            self.report(None, "VWorld 건축물정보(건물 도형) 받는 중...")
+            box = self.view_4326.boundingBox()
+            try:
+                features = run_blocking(vapi.fetch_buildings, key,
+                                        (box.xMinimum(), box.yMinimum(), box.xMaximum(), box.yMaximum()),
+                                        cancel_event=self._cancel_event)
+                layer = building_layer(features, f"건축물정보 ({self.zone_title})")
+                renderer = layer.renderer()
+                saved = save_layer(layer, os.path.join(self.folder, "건축물.gpkg"), "building",
+                                   f"건축물정보 ({self.zone_title})")
+                saved.setRenderer(renderer.clone())
+                self.sources["building"] = [saved]
+            except Exception as error:
+                self.note("건축물", f"VWorld 건축물정보 받기 실패: {error}")
+        else:
+            self.note("건축물", "VWorld API 인증키가 없어 건물 도형을 못 받습니다(설정 탭)")
+
+        edit = getattr(self.dock, "input_datagokr_key", None)
+        register_key = edit.text().strip() if edit is not None else ""
+        if not register_key:
+            self.note("건축물", "공공데이터포털 인증키가 없어 건축물대장 주용도를 못 셉니다(설정 탭)")
+        elif not self.zone_pnus:
+            self.note("건축물", "구역계에 걸친 필지(PNU)가 없어 건축물대장을 조회하지 못했습니다")
+        else:
+            self.report(None, f"건축물대장 조회 중... 구역계 필지 {len(self.zone_pnus):,}개 (공공데이터포털)")
+
+            def progress(stage, done, total, received):
+                pass
+
+            try:
+                results, errors, _stats = run_blocking(api.fetch_many, register_key, self.zone_pnus,
+                                                       cancel_event=self._cancel_event, progress=progress)
+            except Exception as error:
+                partial = getattr(error, "partial", None)
+                if partial is None:
+                    self.note("건축물", f"건축물대장 조회 실패: {error}")
+                    results, errors = None, {}
+                else:
+                    results, errors = partial
+                    self.note("건축물", f"건축물대장 일부만 조회: {error}")
+            if results is not None:
+                counts = {}
+                for pnu, items in results.items():
+                    for item in items:
+                        use = api.building_row(pnu, item).get("주용도") or "미분류"
+                        counts[use] = counts.get(use, 0) + 1
+                self.sources["building_counts"] = counts
+                if errors:
+                    self.note("건축물", f"건축물대장 조회 오류 {len(errors):,}필지(그 필지 건물은 빠짐)")
         self._next()
 
     def elevation_controller(self):
@@ -474,6 +883,9 @@ class ZoneAutoPipeline(QtCore.QObject):
         self._download_task = vworld_download_named_file(
             self.dock, filename, ctrl._output_directory(analysis), completed, failed_callback=failed
         )
+        from .download_progress_file import DownloadWatcher
+        self._watcher = getattr(self, "_watcher", None) or DownloadWatcher(None, lambda text: self.report(None, text))
+        self._watcher.watch(self._download_task, f"수치지형도 받는 중... {filename}")
         if not self._download_task:
             self._download_task = None
             self.note("표고·경사", f"{filename} 받기를 시작하지 못했습니다")
@@ -513,7 +925,7 @@ class ZoneAutoPipeline(QtCore.QObject):
         boundary_path = os.path.join(work, "구역계.gpkg")
         zone_json = json.loads(self.zone_4326.asJson())
         boundary = ctrl._write_boundary_geometry(zone_json, WORK_CRS.authid(), boundary_path)
-        margin = boundary.Buffer(CONTOUR_MARGIN)
+        margin = ogr.CreateGeometryFromWkt(QgsGeometry.fromRect(data_rect(self.view_5186)).asWkt())
         near = ctrl._background(ctrl._contours_near, contours, margin, WORK_CRS.authid())
         if not near:
             raise RuntimeError("구역계 근처의 등고선 도엽이 없습니다(구역계 위치·좌표계 확인)")
@@ -524,7 +936,7 @@ class ZoneAutoPipeline(QtCore.QObject):
         self.report(48, "TIN 표고·경사도 만드는 중...")
         QtWidgets.QApplication.processEvents()
         ctrl._build_elevation_outputs(
-            work, analysis_name, source_gpkg, boundary_path,
+            work, analysis_name, source_gpkg, None,
             float(ctrl.pixel_size.value()), float(ctrl.contour_interval.value()), WORK_CRS.authid(),
             True, True, float(ctrl.slope_interval.value()),
         )
@@ -532,7 +944,8 @@ class ZoneAutoPipeline(QtCore.QObject):
         for key, name in (("elevation", f"{analysis_name}_TIN 표고"), ("slope", f"{analysis_name}_경사도(°)")):
             layers = [layer for layer in project.mapLayersByName(name) if isinstance(layer, QgsRasterLayer)]
             if layers:
-                self.sources[key] = layers[:1]
+                self.sources[key] = [layers[0].clone()]
+                self.sources.setdefault("tab_layer_ids", []).append(layers[0].id())
             else:
                 self.note("표고" if key == "elevation" else "경사", "결과 래스터를 만들지 못했습니다(표고경사 탭 상태 글 참고)")
         self._next()
@@ -551,31 +964,39 @@ class ZoneAutoPipeline(QtCore.QObject):
         if ctrl is None:
             raise RuntimeError("농지산지 탭을 찾지 못했습니다")
 
+        rect = self._zone_range_rect()
+
         def configure():
             for name, checkbox in ctrl.checkboxes.items():
                 checkbox.setChecked(True)
             for checkbox in ctrl.jimok_checkboxes.values():
                 checkbox.setChecked(False)
+            ctrl._area_override = (self.zone, self.zone_crs, self.zone_title, rect)
 
-        self._run_tab(ctrl, "농지·산지", configure, ("farmland", "forest"))
+        self._run_tab(ctrl, "농지·산지", configure, ("farmland", "forest"), targets=self.tab_targets()[:1])
+
+    def _zone_range_rect(self):
+        from .range_select import range_rect
+
+        rect = range_rect(self.zone, self.zone_crs, zone=True)
+        rect.combineExtentWith(data_rect(self.view_5186))
+        return rect
 
     def step_ecology(self):
         ctrl = getattr(self.dock, "ecology_controller", None)
         if ctrl is None:
             raise RuntimeError("생태자연도 탭을 찾지 못했습니다")
 
+        rect = self._zone_range_rect()
+
         def configure():
-            combo = getattr(ctrl, "source_combo", None)
-            if combo is not None:
-                from .ecology_file import SOURCE_VWORLD
+            ctrl._zone_override = (self.zone, self.zone_crs, self.zone_title, rect)
 
-                combo.setCurrentIndex(max(0, combo.findData(SOURCE_VWORLD)))
+        self._run_tab(ctrl, "생태자연도", configure, ("ecology",), targets=self.tab_targets()[:1])
 
-        self._run_tab(ctrl, "생태자연도", configure, ("ecology",))
-
-    def _run_tab(self, ctrl, title, configure, keys):
+    def _run_tab(self, ctrl, title, configure, keys, targets=None):
         self._tab = {"ctrl": ctrl, "title": title, "configure": configure, "keys": keys,
-                     "targets": self.tab_targets(), "layers": []}
+                     "targets": self.tab_targets() if targets is None else list(targets), "layers": []}
         self._tab_next()
 
     def _select_target(self, ctrl, province, city):
@@ -598,11 +1019,29 @@ class ZoneAutoPipeline(QtCore.QObject):
         ctrl.load_checkbox.setChecked(True)
         ctrl._notes = []
         state = ctrl.local_state()
+        api = getattr(ctrl, "uses_api", lambda: False)()
         if state == "all":
             self.report(None, f"{tab['title']}: {where} 받아 둔 파일 불러오는 중...")
-            ctrl._load_jobs(ctrl.build_jobs(create=False))
+            if api:
+                ctrl.load_local()
+            else:
+                ctrl._load_jobs(ctrl.build_jobs(create=False))
             self._collect_tab(ctrl)
             QtCore.QTimer.singleShot(0, self._tab_next)
+            return
+        if api:
+            if not ctrl._api_key():
+                self.note(tab["title"], f"{where}: 받아 둔 파일이 없고 설정 탭에 공공데이터포털 인증키가 없습니다")
+                QtCore.QTimer.singleShot(0, self._tab_next)
+                return
+            self.report(None, f"{tab['title']}: {where} 공공데이터 API(에코뱅크)로 받는 중... ([{tab['title']}] 탭에 진행 표시)")
+            ctrl.start_download()
+            if not ctrl._queue:
+                self.note(tab["title"], f"{where}: 받기를 시작하지 못했습니다(생태자연도 탭 상태 글 참고)")
+                QtCore.QTimer.singleShot(0, self._tab_next)
+                return
+            self._busy_tab = ctrl
+            self._wait(lambda: not ctrl._queue and ctrl._mode is None, lambda: self._after_tab(ctrl))
             return
         if not self.logged_in():
             self.note(tab["title"], f"{where}: 받아 둔 파일이 없고 브이월드 로그인이 안 돼 있습니다")
@@ -626,6 +1065,11 @@ class ZoneAutoPipeline(QtCore.QObject):
 
     def _collect_tab(self, ctrl):
         groups = {job["top_group"] for job in ctrl.build_jobs(create=False)}
+        if getattr(ctrl, "uses_api", lambda: False)():
+            make_request = getattr(ctrl, "_api_request", None)
+            request = make_request()[0] if make_request is not None else None
+            if request is not None:
+                groups.add(request["top_group"])
         for group in groups:
             for layer in group_layers(group):
                 if layer not in self._tab["layers"]:
@@ -633,11 +1077,15 @@ class ZoneAutoPipeline(QtCore.QObject):
 
     def _tab_finish(self):
         tab = self._tab
+        for name in ("_zone_override", "_area_override"):
+            if hasattr(tab["ctrl"], name):
+                setattr(tab["ctrl"], name, None)
         found = sort_theme_layers(tab["layers"])
         names = {"farmland": "농지", "forest": "산지", "ecology": "생태자연도"}
         for key in tab["keys"]:
             if found.get(key):
-                self.sources[key] = found[key]
+                self.sources[key] = [layer.clone() for layer in found[key]]
+                self.sources.setdefault("tab_layer_ids", []).extend(layer.id() for layer in found[key])
             elif not any(title == tab["title"] for title, _reason in self.notes):
                 self.note(names[key], "불러온 레이어가 없습니다(해당 탭 상태 글 참고)")
         self._next()

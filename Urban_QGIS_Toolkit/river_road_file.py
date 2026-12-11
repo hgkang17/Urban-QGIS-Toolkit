@@ -176,8 +176,8 @@ class RiverRoadController(FarmForestController):
         else:
             apply_legend(layer, job["legend"], outline_only=outline_only(job["legend"]))
 
-    def build_jobs(self, create=False):
-        province = self.province_combo.currentData()
+    def region_jobs(self, create=False):
+        province = self._province_data()
         crs = self.crs_combo.currentData() or "5174"
         _display, folder_names, theme_tokens, _cadastral_tokens, _district_key = province
         folder_label = folder_names[0]

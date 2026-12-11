@@ -1,5 +1,6 @@
 
 import datetime
+import hashlib
 import html
 import json
 import os
@@ -14,6 +15,7 @@ from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
     QgsFillSymbol,
+    QgsMapLayerProxyModel,
     QgsProject,
     QgsRectangle,
     QgsRendererCategory,
@@ -28,6 +30,7 @@ from .boundary_file import boundary_job, build_city_boundary, find_boundary_zip
 from .city_bbox_data import CITY_BBOX
 from .farm_forest_file import FILL_ALPHA, FarmForestController
 from .wheel_guard import block_wheel
+from .range_select import RANGE_CANVAS, RANGE_DISTRICT, RANGE_ZONE, RangeSelector
 
 DATASET_ID = "20230915DS00004"
 ITEM_NAME = "생태자연도"
@@ -319,16 +322,21 @@ def clip_by_boundary(shp_path, output_folder, city, boundary_path):
 SOURCE_VWORLD = "vworld"
 SOURCE_ECOBANK = "ecobank"
 SOURCES = (
-    (SOURCE_VWORLD, "VWorld 파일 (시도 SHP · 로그인)"),
-    (SOURCE_ECOBANK, "에코뱅크 API (최신 고시 · 인증키)"),
+    (SOURCE_ECOBANK, "공공데이터 API(에코뱅크) (최신 고시 · 인증키)"),
 )
+DEFAULT_SOURCE = SOURCE_ECOBANK
 GROUP_TITLES = {
     SOURCE_VWORLD: "생태자연도 (VWorld 공간정보 다운로드)",
-    SOURCE_ECOBANK: "생태자연도 (에코뱅크 오픈API)",
+    SOURCE_ECOBANK: "생태자연도 (공공데이터 API(에코뱅크))",
 }
 API_FOLDER = "에코뱅크 API"
 SETTINGS = "khg_plugin/"
 BBOX_MARGIN = 500
+ZONE_MARGIN = 200
+
+
+def safe_file_part(text):
+    return re.sub(r'[\\/:*?"<>|]+', "_", str(text)).strip(" ._") or "구역계"
 
 
 def api_filename(region, day=None):
@@ -375,6 +383,8 @@ class EcologyController(FarmForestController):
 
     PREFIX = "eco"
     LOG_TAG = "[생태자연도]"
+    ZONE_RANGE = False
+    BIG_FILE_HINT = "500MB 넘는 시도 파일이라 VWorld 자동 받기 불가 → '자료 선택'을 공공데이터 API(에코뱅크) 로 바꿔 받아 주세요"
     REGISTRY_KIND = "생태자연도"
     TITLE = "생태자연도"
 
@@ -449,7 +459,7 @@ class EcologyController(FarmForestController):
                 clipped.append(path)
         return clipped
 
-    NOTICE_HINT = "[에코뱅크 고시일 확인]을 누르면 VWorld 자료 날짜와 비교합니다."
+    NOTICE_HINT = "[에코뱅크 고시일 확인]을 누르면 최신 고시일을 보여 줍니다."
 
     def _bind_ui(self):
         super()._bind_ui()
@@ -463,7 +473,82 @@ class EcologyController(FarmForestController):
             self.crs_combo.setItemData(0, "GRS80 중부원점 (EPSG:5186)", QtCore.Qt.ItemDataRole.ToolTipRole)
             self.crs_combo.setEnabled(False)
         self._bind_source()
+        self._bind_range()
         self._bind_settings_key()
+
+    def _bind_range(self):
+        dock = self.dock_widget
+        self.range_zone_radio = getattr(dock, "rb_eco_range_zone", None)
+        self.range_district_radio = getattr(dock, "rb_eco_range_district", None)
+        selector = RangeSelector(self, dock, "eco", SETTINGS + "eco_range", iface=self.iface)
+        self.zone_layer_combo = selector.layer_combo if selector.available else None
+        if not selector.available:
+            return
+        self.eco_range_selector = selector
+        selector.changed.connect(self._on_range_changed)
+        self.zone_layer_combo.layerChanged.connect(lambda _layer: self.refresh_action())
+        self._wheel_guard_zone = block_wheel(self, [self.zone_layer_combo])
+        self._apply_range_ui()
+
+    _zone_override = None
+
+    def eco_range(self):
+        if self._zone_override is not None:
+            return RANGE_ZONE
+        selector = getattr(self, "eco_range_selector", None)
+        return selector.value() if selector is not None else RANGE_DISTRICT
+
+    def _on_range_changed(self, *_args):
+        self._apply_range_ui()
+        self.refresh_action()
+        value = self.eco_range()
+        if value == RANGE_ZONE:
+            self._set_status("구역계 레이어를 고르고 [다운로드·불러오기]를 누르세요(구역계 2.5배 범위만 받음).")
+        elif value == RANGE_CANVAS:
+            self._set_status("지도 화면을 맞추고 [다운로드·불러오기]를 누르세요(화면 범위 +200m 만 받음).")
+        else:
+            self._set_status("시도·시군을 고르고 [다운로드·불러오기]를 누르세요.")
+
+    def _apply_range_ui(self):
+        selector = getattr(self, "eco_range_selector", None)
+        if selector is None:
+            return
+        busy = bool(self._queue)
+        selector.apply_ui(busy)
+        area = selector.is_area()
+        self.province_combo.setEnabled(not area and not busy)
+        self.district_combo.setEnabled(
+            not area and not busy and theme.province_can_split(self.province_combo.currentData())
+        )
+
+    def _zone_request(self, folder):
+        from .zone_report_file import transformed
+
+        from .range_select import range_rect
+
+        if self._zone_override is not None:
+            _zone, _crs, name, rect = self._zone_override
+        else:
+            picked, reason = self.eco_range_selector.area()
+            if picked is None:
+                return None, reason
+            zone, crs, name = picked
+            rect = range_rect(zone, crs, zone=self.eco_range() != RANGE_CANVAS)
+        bbox = (rect.xMinimum(), rect.yMinimum(), rect.xMaximum(), rect.yMaximum())
+        if self.eco_range() == RANGE_CANVAS:
+            tag = hashlib.md5(repr(tuple(round(v) for v in bbox)).encode()).hexdigest()[:6]
+            return {
+                "parts": [({}, name, bbox)], "region": f"{name}_{tag}", "label": name, "city": None,
+                "zone": True, "folder": folder, "bbox": bbox, "top_group": f"●{name} {GROUP_SUFFIX}",
+            }, None
+        region = f"구역계 {safe_file_part(name)}"
+        if self._zone_override is not None:
+            region += "_" + hashlib.md5(repr(tuple(round(v) for v in bbox)).encode()).hexdigest()[:6]
+        return {
+            "parts": [({}, f"{name} 구역계", bbox)], "region": region,
+            "label": f"{name} 구역계", "city": None, "zone": True, "folder": folder, "bbox": bbox,
+            "top_group": f"●{name} 구역계 {GROUP_SUFFIX}",
+        }, None
 
     def _bind_source(self):
         dock = self.dock_widget
@@ -478,22 +563,29 @@ class EcologyController(FarmForestController):
         self.source_combo.clear()
         for value, label in SOURCES:
             self.source_combo.addItem(label, value)
-        saved = QgsSettings().value(SETTINGS + "eco_source", SOURCE_VWORLD)
+        saved = QgsSettings().value(SETTINGS + "eco_source", DEFAULT_SOURCE)
         self.source_combo.setCurrentIndex(max(0, self.source_combo.findData(saved)))
         self.source_combo.currentIndexChanged.connect(self._on_source_changed)
         self._wheel_guard_source = block_wheel(self, [self.source_combo])
+        if self.source_combo.count() <= 1:
+            self.source_combo.hide()
+            label = getattr(dock, "label_eco_source", None)
+            if label is not None:
+                label.hide()
         self._apply_source_ui()
+        if self.source() == SOURCE_ECOBANK:
+            self._set_status("공공데이터 API(에코뱅크): 시군을 고르고 [다운로드·불러오기]를 누르세요(설정 탭 공공데이터포털 인증키 필요).")
 
     def source(self):
         combo = getattr(self, "source_combo", None)
-        return combo.currentData() if combo is not None else SOURCE_VWORLD
+        return (combo.currentData() if combo is not None else None) or DEFAULT_SOURCE
 
     def _on_source_changed(self, *_args):
         QgsSettings().setValue(SETTINGS + "eco_source", self.source())
         self._apply_source_ui()
         self.refresh_action()
         if self.source() == SOURCE_ECOBANK:
-            self._set_status("에코뱅크 API: 시군을 고르고 [다운로드·불러오기]를 누르세요(설정 탭 공공데이터포털 인증키 필요).")
+            self._set_status("공공데이터 API(에코뱅크): 시군을 고르고 [다운로드·불러오기]를 누르세요(설정 탭 공공데이터포털 인증키 필요).")
         else:
             self._set_status("시도·시군을 고르고 [다운로드·불러오기]를 누르세요.")
 
@@ -505,12 +597,13 @@ class EcologyController(FarmForestController):
         if not self._queue:
             self.check_button.setEnabled(not api)
         self.check_button.setToolTip(
-            "에코뱅크 API 는 받을 때마다 최신 고시본이라 갱신 확인이 필요 없습니다." if api
+            "공공데이터 API(에코뱅크) 는 받을 때마다 최신 고시본이라 갱신 확인이 필요 없습니다." if api
             else "VWorld 최신 기준일만 읽어 폴더 자료와 비교합니다."
         )
 
     def _set_busy(self, busy):
         super()._set_busy(busy)
+        self._apply_range_ui()
         if self.crs_combo is not None:
             self.crs_combo.setEnabled(False)
         if self.source_combo is not None:
@@ -547,6 +640,9 @@ class EcologyController(FarmForestController):
     def _api_key(self):
         edit = getattr(self.dock_widget, "input_datagokr_key", None)
         return ecobank_api.normalize_key(edit.text() if edit is not None else "")
+
+    def uses_api(self):
+        return self.source() == SOURCE_ECOBANK
 
     def start_download(self, only_missing=False):
         if self.source() == SOURCE_ECOBANK:
@@ -587,6 +683,8 @@ class EcologyController(FarmForestController):
         sido_names = set(folder_names) | set(theme_tokens) | {province[0]}
         city = self._selected_city()
         folder = os.path.join(self._effective_root(), ECOLOGY_FOLDER, API_FOLDER)
+        if self.eco_range() in (RANGE_ZONE, RANGE_CANVAS):
+            return self._zone_request(folder)
         if city:
             codes = theme.district_codes(city, sido_names)
             current = sorted(code for code in codes if code in CITY_BBOX)
@@ -621,9 +719,9 @@ class EcologyController(FarmForestController):
         if request is None:
             self._set_status(problem, self.COLOR_WARN)
             return
-        if not request["city"] and theme.province_can_split(self.province_combo.currentData()):
+        if not request["city"] and not request.get("zone") and theme.province_can_split(self.province_combo.currentData()):
             answer = QtWidgets.QMessageBox.question(
-                self.dock_widget, "에코뱅크 생태자연도",
+                self.dock_widget, "공공데이터 API(에코뱅크) 생태자연도",
                 f"{request['label']} 전체를 받습니다. 도 단위는 도형이 많아(경기도 약 19만 건) 수백 번 요청하고 "
                 "오래 걸립니다(하루 호출 한도 10,000건).\n시군을 고르는 것을 권합니다. 계속할까요?",
             )
@@ -634,10 +732,10 @@ class EcologyController(FarmForestController):
         self._api_cancel.clear()
         self._api_running = True
         self._mode = "download"
-        self._queue = [{"label": "에코뱅크 API"}]
+        self._queue = [{"label": "공공데이터 API(에코뱅크)"}]
         self._set_busy(True)
         self.progress.setValue(0)
-        self._set_status(f"에코뱅크에서 {request['label']} 생태자연도 받는 중...")
+        self._set_status(f"공공데이터 API(에코뱅크)로 {request['label']} 생태자연도 받는 중...")
         threading.Thread(target=self._api_worker, args=(key, request), daemon=True).start()
 
     def _api_worker(self, key, request):
@@ -650,10 +748,11 @@ class EcologyController(FarmForestController):
                 def progress(requests, features, index=index, name=name):
                     self._api_bridge.progress.emit(
                         int(index * 90 / total),
-                        f"에코뱅크에서 받는 중... {name} ({index + 1}/{total}) · 요청 {requests}번 · {features:,}건",
+                        f"공공데이터 API(에코뱅크)로 받는 중... {name} ({index + 1}/{total}) · 요청 {requests}번 · {features:,}건",
                     )
                 part_pages, _count = ecobank_api.collect_region(
-                    key, filters, bbox, os.path.join(work, str(index)), self._api_cancel, progress
+                    key, filters, bbox, os.path.join(work, str(index)), self._api_cancel, progress,
+                    bbox_first=bool(request.get("zone")),
                 )
                 pages.extend(part_pages)
             self._api_bridge.progress.emit(92, "받은 자료를 하나로 합치는 중...")
@@ -687,13 +786,13 @@ class EcologyController(FarmForestController):
             return
         if result.get("error"):
             self._set_status(result["error"], self.COLOR_WARN)
-            print(f"{self.LOG_TAG} [에코뱅크 API] {result['error']}")
+            print(f"{self.LOG_TAG} [공공데이터 API(에코뱅크)] {result['error']}")
             return
         if not result.get("path"):
-            self._set_status(f"에코뱅크에 {request['label']} 생태자연도 자료가 없습니다.", self.COLOR_WARN)
+            self._set_status(f"공공데이터 API(에코뱅크)에 {request['label']} 생태자연도 자료가 없습니다.", self.COLOR_WARN)
             return
-        print(f"{self.LOG_TAG} [에코뱅크 API] {request['label']} {result['count']:,}건 · {result['path']}")
-        text = f"에코뱅크 API · {request['label']} {result['count']:,}건 받음"
+        print(f"{self.LOG_TAG} [공공데이터 API(에코뱅크)] {request['label']} {result['count']:,}건 · {result['path']}")
+        text = f"공공데이터 API(에코뱅크) · {request['label']} {result['count']:,}건 받음"
         try:
             if self.load_checkbox.isChecked():
                 loaded = self._load_api_file(result["path"], request)
@@ -713,11 +812,11 @@ class EcologyController(FarmForestController):
             return
         found = latest_api_file(request["folder"], request["region"])
         if found is None:
-            self._set_status(f"폴더에 에코뱅크로 받은 {request['label']} 생태자연도가 없습니다. [다운로드·불러오기]로 받으세요.",
+            self._set_status(f"폴더에 공공데이터 API(에코뱅크)로 받은 {request['label']} 생태자연도가 없습니다. [다운로드·불러오기]로 받으세요.",
                              self.COLOR_WARN)
             return
         loaded = self._load_api_file(found[0], request)
-        self._set_status(f"에코뱅크 API 자료({found[1]} 받음) " + ("불러옴" if loaded else "이미 불러와 있음")
+        self._set_status(f"공공데이터 API(에코뱅크) 자료({found[1]} 받음) " + ("불러옴" if loaded else "이미 불러와 있음")
                          + " · 다운로드 없음", self.COLOR_OK)
 
     def _load_api_file(self, path, request):
@@ -728,7 +827,7 @@ class EcologyController(FarmForestController):
             self._apply_job_legend(existing, None)
             return False
         day = re.search(r"\((\d{6}|\d{2}\.\d{2}\.\d{2})\)\.gpkg$", path)
-        layer = QgsVectorLayer(path, f"생태자연도 {request['label']} (에코뱅크 {day.group(1) if day else ''})", "ogr")
+        layer = QgsVectorLayer(path, f"생태자연도 {request['label']} (공공데이터 API {day.group(1) if day else ''})", "ogr")
         if not layer.isValid():
             raise RuntimeError(f"불러오기 실패: {path}")
         self._apply_job_legend(layer, None)
@@ -754,7 +853,7 @@ class EcologyController(FarmForestController):
         if label is None:
             return
         try:
-            vworld_date = self._local_vworld_date()
+            vworld_date = self._local_vworld_date() if self.source() == SOURCE_VWORLD else None
         except Exception as error:
             print(f"{self.LOG_TAG} 폴더 자료 날짜 확인 실패: {error}")
             vworld_date = None
@@ -778,7 +877,7 @@ class EcologyController(FarmForestController):
         notice = latest_notice(rows, sido_names)
         if vworld_date is None:
             text = (f"에코뱅크 최신 고시 {notice['date']}({notice['notice_no'] or notice['title']})"
-                    " · 폴더에 VWorld 자료 없음" if notice else "에코뱅크 고시 목록에서 이 시도를 찾지 못했습니다.")
+                    if notice else "에코뱅크 고시 목록에서 이 시도를 찾지 못했습니다.")
             label.setStyleSheet(f"color: {self.COLOR_HINT};")
             label.setText(text)
             return

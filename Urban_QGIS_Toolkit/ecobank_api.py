@@ -57,7 +57,7 @@ def gateway_error(text):
         if code in head:
             return message
     found = re.search(r"<returnAuthMsg>([^<]+)</returnAuthMsg>", head) or re.search(r"<errMsg>([^<]+)</errMsg>", head)
-    return f"에코뱅크 API 오류: {found.group(1) if found else '알 수 없는 오류'}"
+    return f"공공데이터 API(에코뱅크) 오류: {found.group(1) if found else '알 수 없는 오류'}"
 
 
 def wfs_exception(text):
@@ -75,7 +75,7 @@ def fetch_page(key, filters=None, bbox=None, start_index=None, timeout=120):
             text = response.read().decode("utf-8", errors="replace")
     except Exception as error:
         code = getattr(error, "code", None)
-        raise EcobankError(f"에코뱅크 API 접속 실패{f'(HTTP {code})' if code else ''}. 잠시 뒤 다시 받아 주세요.") from None
+        raise EcobankError(f"공공데이터 API(에코뱅크) 접속 실패{f'(HTTP {code})' if code else ''}. 잠시 뒤 다시 받아 주세요.") from None
     message = gateway_error(text) or wfs_exception(text)
     if message:
         raise EcobankError(message)
@@ -102,7 +102,7 @@ def split_bbox(bbox):
     return [(minx, miny, midx, midy), (midx, miny, maxx, midy), (minx, midy, midx, maxy), (midx, midy, maxx, maxy)]
 
 
-def collect_region(key, filters, bbox, page_folder, cancel_event=None, progress=None):
+def collect_region(key, filters, bbox, page_folder, cancel_event=None, progress=None, bbox_first=False):
     os.makedirs(page_folder, exist_ok=True)
     pages = []
     seen = set()
@@ -128,7 +128,7 @@ def collect_region(key, filters, bbox, page_folder, cancel_event=None, progress=
         ids = feature_ids(text)
         return text, ids
 
-    text, ids = request()
+    text, ids = request(bbox if bbox_first else None)
     save(text)
     seen.update(ids)
     if len(ids) < PAGE_SIZE:
@@ -144,7 +144,7 @@ def collect_region(key, filters, bbox, page_folder, cancel_event=None, progress=
         if first_ids is None:
             first_ids = set(part_ids)
         elif depth == 1 and set(part_ids) == first_ids and len(part_ids) >= PAGE_SIZE:
-            raise EcobankError("에코뱅크 API 가 범위 조건을 무시해 500건 넘게 받을 수 없습니다(개발자 확인 필요).")
+            raise EcobankError("공공데이터 API(에코뱅크) 가 범위 조건을 무시해 500건 넘게 받을 수 없습니다(개발자 확인 필요).")
         save(part_text)
         seen.update(part_ids)
         if len(part_ids) >= PAGE_SIZE:

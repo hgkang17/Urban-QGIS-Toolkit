@@ -24,6 +24,7 @@ from .utils import check_playwright_installed
 from . import download_toggle
 from .download_toggle import DownloadToggle, lock_widgets
 from .vworld_login import cancel_download_task, vworld_download_matching_file
+from .download_progress_file import DownloadWatcher
 from .wheel_guard import block_wheel
 
 
@@ -700,6 +701,7 @@ class ContinuousThemeController(QtCore.QObject):
         self.load_button = getattr(dock, "btn_theme_load", None)
         self.progress = dock.progress_theme
         self.status = dock.label_theme_status
+        self._watcher = DownloadWatcher(None, self.status.setText, self.progress.setValue)
 
         self.province_combo.clear()
         for province in PROVINCES:
@@ -1130,6 +1132,8 @@ class ContinuousThemeController(QtCore.QObject):
             result_callback=self._on_job_result,
             check_only=(self._mode == "check"),
         )
+        if self._mode != "check":
+            self._watcher.watch(self._task, self.status.text(), done + 1, self._total)
 
     def _on_job_result(self, result):
         if not self._jobs:

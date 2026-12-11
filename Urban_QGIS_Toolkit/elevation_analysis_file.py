@@ -15,6 +15,7 @@ from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
     QgsCoordinateTransformContext,
+    QgsFeature,
     QgsFeatureRequest,
     QgsFieldProxyModel,
     QgsFillSymbol,
@@ -36,6 +37,7 @@ from qgis.gui import QgsProjectionSelectionDialog
 
 from .utils import check_playwright_installed
 from .download_toggle import DownloadToggle
+from .download_progress_file import DownloadWatcher
 from .vworld_login import cancel_download_task, vworld_download_named_file
 
 
@@ -199,6 +201,8 @@ NGII_CONTOUR_FILTER = "Layer LIKE 'F00171%'"
 NGII_SCALE = 5000
 RANGE_ZONE = "zone"
 RANGE_DISTRICT = "district"
+RANGE_CANVAS = "canvas"
+CANVAS_PROPERTY = "khg/canvas_zone"
 ZONE_CONTOUR_MARGIN = 200.0
 SETTINGS = "khg_plugin/"
 
@@ -222,6 +226,7 @@ class ElevationAnalysisController(QtCore.QObject):
         self.contour_interval = dock.spin_elevation_contour_interval
         self.progress = dock.progress_elevation_analysis
         self.status = dock.label_elevation_status
+        self._watcher = DownloadWatcher(None, self.status.setText, self.progress.setValue)
         self.run_button = dock.btn_elevation_analysis
         self.existing_button = getattr(dock, "btn_elevation_analysis_existing", None)
         self._use_existing = False
@@ -251,6 +256,7 @@ class ElevationAnalysisController(QtCore.QObject):
         self.zone_layer_combo = getattr(dock, "combo_elevation_zone_layer", None)
         self.range_zone_radio = getattr(dock, "rb_elevation_range_zone", None)
         self.range_district_radio = getattr(dock, "rb_elevation_range_district", None)
+        self.range_canvas_radio = getattr(dock, "rb_elevation_range_canvas", None)
         if self.zone_layer_combo is not None:
             self.zone_layer_combo.setFilters(QgsMapLayerProxyModel.PolygonLayer)
             try:
@@ -261,9 +267,17 @@ class ElevationAnalysisController(QtCore.QObject):
             self._range_group = QtWidgets.QButtonGroup(self)
             self._range_group.addButton(self.range_zone_radio)
             self._range_group.addButton(self.range_district_radio)
+            if self.range_canvas_radio is not None:
+                self._range_group.addButton(self.range_canvas_radio)
             saved_range = QgsSettings().value(SETTINGS + "elevation_ngii_range", RANGE_ZONE)
-            (self.range_district_radio if saved_range == RANGE_DISTRICT else self.range_zone_radio).setChecked(True)
+            if saved_range == RANGE_CANVAS and self.range_canvas_radio is not None:
+                self.range_canvas_radio.setChecked(True)
+            else:
+                (self.range_district_radio if saved_range == RANGE_DISTRICT else self.range_zone_radio).setChecked(True)
             self.range_zone_radio.toggled.connect(self._on_range_changed)
+            self.range_district_radio.toggled.connect(self._on_range_changed)
+            if self.range_canvas_radio is not None:
+                self.range_canvas_radio.toggled.connect(self._on_range_changed)
 
         self.province_combo.clear()
         for display_name, file_token in PROVINCES:
@@ -516,12 +530,17 @@ class ElevationAnalysisController(QtCore.QObject):
         radio = getattr(self, "range_zone_radio", None)
         if radio is None or getattr(self, "zone_layer_combo", None) is None:
             return RANGE_DISTRICT
+        canvas = getattr(self, "range_canvas_radio", None)
+        if canvas is not None and canvas.isChecked():
+            return RANGE_CANVAS
         return RANGE_ZONE if radio.isChecked() else RANGE_DISTRICT
 
     def _zone_range_active(self):
-        return self.source() in (SOURCE_VWORLD, SOURCE_NGII) and self.ngii_range() == RANGE_ZONE
+        return self.source() in (SOURCE_VWORLD, SOURCE_NGII) and self.ngii_range() in (RANGE_ZONE, RANGE_CANVAS)
 
-    def _on_range_changed(self, *_args):
+    def _on_range_changed(self, checked=True):
+        if not checked:
+            return
         QgsSettings().setValue(SETTINGS + "elevation_ngii_range", self.ngii_range())
         self._on_source_changed()
 
@@ -533,12 +552,12 @@ class ElevationAnalysisController(QtCore.QObject):
             layer = self.contour_layer_combo.currentLayer()
             text = (f"'{layer.name()}' 등고선으로 분석합니다. (다운로드·로그인 불필요)" if layer is not None
                     else "프로젝트에 등고선(선) 레이어가 없습니다. 먼저 불러오세요.")
-        elif source == SOURCE_NGII and self.ngii_range() == RANGE_ZONE:
+        elif source == SOURCE_NGII and self.ngii_range() in (RANGE_ZONE, RANGE_CANVAS):
             text = "[수치지형도] 탭에서 받아 둔 도엽 중 구역계에 걸치는 1:5,000 도엽(DXF) 등고선으로 분석합니다."
         elif source == SOURCE_NGII:
             text = "[수치지형도] 탭에서 받아 둔 이 시군구의 1:5,000 도엽(DXF) 등고선으로 분석합니다."
-        elif self.ngii_range() == RANGE_ZONE:
-            text = ("구역계가 걸친 시군구를 자동으로 찾아 그 VWorld 수치지형도 중 "
+        elif self.ngii_range() in (RANGE_ZONE, RANGE_CANVAS):
+            text = ("구역계(현재 화면)가 걸친 시군구를 자동으로 찾아 그 VWorld 수치지형도 중 "
                     "구역계 근처 도엽만으로 분석합니다.")
         else:
             text = "시도·시군구의 VWorld 수치지형도를 내려받아 분석합니다."
@@ -554,21 +573,24 @@ class ElevationAnalysisController(QtCore.QObject):
         ngii = source in (SOURCE_VWORLD, SOURCE_NGII)
         zone_range = self._zone_range_active()
         dock = self.dock_widget
-        for name in ("label_elevation_range", "rb_elevation_range_zone", "rb_elevation_range_district"):
+        for name in ("label_elevation_range", "rb_elevation_range_zone", "rb_elevation_range_canvas",
+                     "rb_elevation_range_district"):
             widget = getattr(dock, name, None)
             if widget is not None:
                 widget.setVisible(ngii)
         if getattr(self, "zone_layer_combo", None) is not None:
             self.zone_layer_combo.setVisible(zone_range)
+            self.zone_layer_combo.setEnabled(self.ngii_range() == RANGE_ZONE)
             for widget in (getattr(dock, "label_elevation_contour_layer", None), self.contour_layer_combo,
                            getattr(dock, "label_elevation_contour_field", None), self.contour_field_combo):
                 if widget is not None:
                     widget.setVisible(not ngii)
-            if zone_range and self.zone_layer_combo.currentLayer() is None:
+            if self.ngii_range() == RANGE_ZONE and self.zone_layer_combo.currentLayer() is None:
                 topo_layer_combo = getattr(dock, "combo_topo_layer", None)
                 if topo_layer_combo is not None and topo_layer_combo.currentLayer() is not None:
                     self.zone_layer_combo.setLayer(topo_layer_combo.currentLayer())
-        self.clip_boundary_checkbox.setText("구역계로 자르기" if zone_range else "시군 경계로 자르기")
+        self.clip_boundary_checkbox.setText("시군구 경계로 자르기")
+        self.clip_boundary_checkbox.setEnabled(not zone_range)
         region = (not using_layer or self.clip_boundary_checkbox.isChecked()) and not zone_range
         self.province_combo.setEnabled(region)
         self.district_combo.setEnabled(region)
@@ -689,6 +711,7 @@ class ElevationAnalysisController(QtCore.QObject):
         )
         if not started:
             self._set_running(False)
+        self._watcher.watch(started, self.status.text(), bar_range=(0, 100))
 
     def cancel_download(self):
         self.status.setText("취소 중... 받던 파일을 멈추고 있습니다.")
@@ -840,6 +863,7 @@ class ElevationAnalysisController(QtCore.QObject):
         )
         if not started:
             self._set_running(False)
+        self._watcher.watch(started, f"{filename} 받는 중...", bar_range=(5, 35))
 
     def _on_named_zip_downloaded(self, zip_path, filename, analysis_args):
         from . import download_registry as registry
@@ -974,6 +998,11 @@ class ElevationAnalysisController(QtCore.QObject):
         tabs = getattr(dock, "tabWidget", None)
         if page is not None and tabs is not None:
             tabs.setCurrentWidget(page)
+        if zone_layer is not None and zone_layer.customProperty(CANVAS_PROPERTY):
+            canvas_radio = getattr(dock, "rb_topo_canvas", None)
+            if canvas_radio is not None:
+                canvas_radio.setChecked(True)
+            return
         if zone_layer is not None:
             layer_radio = getattr(dock, "rb_topo_layer", None)
             layer_combo = getattr(dock, "combo_topo_layer", None)
@@ -996,7 +1025,7 @@ class ElevationAnalysisController(QtCore.QObject):
             layer.name(),
             zone_json,
             self.output_crs_combo.currentData() or "EPSG:5186",
-            zone_json if self.clip_boundary_checkbox.isChecked() else None,
+            None,
             make_elevation,
             make_slope,
             float(self.slope_interval.value()),
@@ -1006,6 +1035,8 @@ class ElevationAnalysisController(QtCore.QObject):
     def _zone_input(self, hint):
         from .zone_report_file import transformed, zone_geometry
 
+        if self.ngii_range() == RANGE_CANVAS:
+            return self._canvas_zone_input()
         layer = self.zone_layer_combo.currentLayer()
         if layer is None:
             QtWidgets.QMessageBox.warning(
@@ -1022,6 +1053,24 @@ class ElevationAnalysisController(QtCore.QObject):
             QtWidgets.QMessageBox.warning(self.dock_widget, "구역계 확인", f"'{layer.name()}' 레이어에 도형이 없습니다.")
             return None
         zone_4326 = transformed(zone, layer.crs(), QgsCoordinateReferenceSystem("EPSG:4326"))
+        return layer, zone_4326, json.loads(zone_4326.asJson())
+
+    def _canvas_zone_input(self):
+        from .range_select import canvas_area
+        from .zone_report_file import transformed
+
+        picked, reason = canvas_area(self.iface)
+        if picked is None:
+            QtWidgets.QMessageBox.warning(self.dock_widget, "현재 화면 확인", reason)
+            return None
+        geometry, crs, name = picked
+        layer = QgsVectorLayer(f"Polygon?crs={crs.authid() or 'EPSG:5186'}", name, "memory")
+        feature = QgsFeature()
+        feature.setGeometry(geometry)
+        layer.dataProvider().addFeatures([feature])
+        layer.setCustomProperty(CANVAS_PROPERTY, True)
+        self._canvas_zone_layer = layer
+        zone_4326 = transformed(geometry, crs, QgsCoordinateReferenceSystem("EPSG:4326"))
         return layer, zone_4326, json.loads(zone_4326.asJson())
 
     def _run_vworld_zone(self, make_elevation, make_slope):
@@ -1107,9 +1156,12 @@ class ElevationAnalysisController(QtCore.QObject):
         )
         if not started:
             self._set_running(False)
+        count = len(job["zips"]) + len(job["missing"])
+        self._watcher.watch(started, f"{len(job['zips']) + 1}/{count} · {filename} 받는 중...",
+                            len(job["zips"]) + 1, count, bar_range=(5, 35))
 
     def _process_zone(self, job):
-        clip = self.clip_boundary_checkbox.isChecked()
+        clip = False
         target_crs_authid = self.output_crs_combo.currentData() or "EPSG:5186"
         analysis_name = "VWorld_" + (re.sub(r'[\\/:*?"<>|\s]+', "_", job["layer_name"]).strip("_") or "구역계")
         try:
@@ -1193,10 +1245,10 @@ class ElevationAnalysisController(QtCore.QObject):
                 self.dock_widget,
                 "수치지형도 도엽 없음",
                 f"'{name}' 구역계에 걸치는 수치지형도(1:5,000)를 받아 두지 않았습니다.\n\n"
-                f"[수치지형도] 탭에서 범위 '선택 구역계'로 '{name}' 레이어를 골라 받아 주세요.\n"
+                f"[수치지형도] 탭에서 범위 '구역계 레이어'로 '{name}' 레이어를 골라 받아 주세요.\n"
                 "받은 뒤 여기서 다시 누르면 그 도엽으로 분석합니다.",
             )
-            self.status.setText(f"'{name}' 구역계 도엽이 없습니다. [수치지형도] 탭에서 선택 구역계로 받아 주세요.")
+            self.status.setText(f"'{name}' 구역계 도엽이 없습니다. [수치지형도] 탭에서 구역계 레이어로 받아 주세요.")
             self.status.setStyleSheet("color: rgb(200, 90, 20);")
             self._open_topo_tab(zone_layer)
             return

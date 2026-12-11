@@ -26,6 +26,8 @@ from . import building_register_api as api
 from . import vworld_building_api as vapi
 from .download_toggle import DownloadToggle, lock_widgets
 from .jibun_export_file import JibunExportTabController
+
+API_LAYER_ITEM = JibunExportTabController.API_LAYER_ITEM
 from .owner_classification_file import normalize_pnu
 
 GROUP_NAME = "●건축물대장"
@@ -165,11 +167,13 @@ class BuildingRegisterController:
         self.source_combo = dock.combo_building_source
         self.layer_combo = dock.combo_building_layer
         self.detect_layer_button = dock.btn_building_detect_layer
-        self.load_cadastral_button = dock.btn_building_load_cadastral
+        self.load_cadastral_button = getattr(dock, "btn_building_load_cadastral", None)
         self.pnu_combo = dock.combo_building_pnu_field
         self.detect_pnu_button = dock.btn_building_detect_pnu
         self.radio_selected = dock.radio_building_selected
         self.radio_extent = dock.radio_building_extent
+        self.radio_zone = getattr(dock, "rb_building_range_zone", None)
+        self.zone_combo = getattr(dock, "combo_building_zone_layer", None)
         self.run_button = dock.btn_building_run
         self.progress = dock.progress_building
         self.status = dock.label_building_status
@@ -184,13 +188,20 @@ class BuildingRegisterController:
         self.toggle = DownloadToggle(self.run_button, self.start, self.cancel, cancel_word="조회")
         self.detect_layer_button.clicked.connect(self.detect_layer)
         self.detect_pnu_button.clicked.connect(lambda: self.detect_pnu_field(silent=False))
-        self.load_cadastral_button.clicked.connect(self._ask_load_cadastral)
+        if self.load_cadastral_button is not None:
+            self.load_cadastral_button.clicked.connect(self._ask_load_cadastral)
         self.layer_combo.layerChanged.connect(self._on_layer_changed)
         self.source_combo.currentIndexChanged.connect(self._on_source_changed)
+        if self.radio_zone is not None:
+            self.radio_zone.toggled.connect(lambda _checked: self._apply_range_ui())
+        self._apply_range_ui()
 
         layers = self._cadastral_layers()
-        if layers and self.layer_combo.currentLayer() not in layers:
-            self.layer_combo.setLayer(layers[0])
+        if layers:
+            if self.layer_combo.currentLayer() not in layers:
+                self.layer_combo.setLayer(layers[0])
+        else:
+            self.layer_combo.setCurrentIndex(self.layer_combo.findText(API_LAYER_ITEM))
         self._on_layer_changed(self.layer_combo.currentLayer())
 
     def _setup_widgets(self):
@@ -204,6 +215,17 @@ class BuildingRegisterController:
         refresh_icon = QgsApplication.getThemeIcon("mActionRefresh.svg")
         self.detect_layer_button.setIcon(refresh_icon)
         self.detect_pnu_button.setIcon(refresh_icon)
+        self.layer_combo.setAdditionalItems([API_LAYER_ITEM])
+        if self.zone_combo is not None:
+            self.zone_combo.setFilters(QgsMapLayerProxyModel.PolygonLayer)
+            try:
+                self.zone_combo.setAllowEmptyLayer(True, "구역계 레이어 선택")
+            except TypeError:
+                self.zone_combo.setAllowEmptyLayer(True)
+            self.zone_combo.setLayer(None)
+        if self.load_cadastral_button is None:
+            self.progress.setValue(0)
+            return
         self.load_cadastral_button.setText("API")
         self.load_cadastral_button.setFixedWidth(34)
         self.load_cadastral_button.setFixedHeight(self.detect_layer_button.sizeHint().height())
@@ -223,10 +245,32 @@ class BuildingRegisterController:
         QgsSettings().setValue(SETTINGS_SOURCE, self.source())
 
     def _input_widgets(self):
-        return [
+        widgets = [
             self.source_combo, self.layer_combo, self.detect_layer_button, self.load_cadastral_button,
             self.pnu_combo, self.detect_pnu_button, self.radio_selected, self.radio_extent,
+            self.radio_zone, self.zone_combo,
         ]
+        return [widget for widget in widgets if widget is not None]
+
+    def zone_range(self):
+        return self.radio_zone is not None and self.radio_zone.isChecked()
+
+    def _apply_range_ui(self):
+        if self.zone_combo is not None and not self._running:
+            self.zone_combo.setEnabled(self.zone_range())
+
+    def _zone(self):
+        from .zone_report_file import zone_geometry
+
+        layer = self.zone_combo.currentLayer() if self.zone_combo is not None else None
+        if layer is None:
+            return None, "조회할 구역계(면) 레이어를 골라 주세요."
+        if not layer.crs().isValid():
+            return None, f"'{layer.name()}' 레이어의 좌표계가 정해져 있지 않습니다."
+        zone, _count = zone_geometry(layer)
+        if zone is None or zone.isEmpty():
+            return None, f"'{layer.name()}' 레이어에 도형이 없습니다."
+        return (zone, layer.crs(), layer.name()), None
 
     def _set_status(self, text, color=None):
         self.status.setText(text)
@@ -250,7 +294,7 @@ class BuildingRegisterController:
         layers = self._cadastral_layers()
         if not layers:
             self._set_status("이름에 지적도·지적·연속지적도·CONT_LDREG가 들어간 폴리곤 레이어가 없습니다. "
-                             "옆 [API] 버튼으로 현재 화면 연속지적도를 불러오세요.", COLOR_WARN)
+                             "레이어 칸에서 '현재화면 VWorld API 지적 불러오기'를 고르고 조회하세요.", COLOR_WARN)
             return None
         current = self.layer_combo.currentLayer()
         chosen = layers[(layers.index(current) + 1) % len(layers)] if current in layers else layers[0]
@@ -298,21 +342,63 @@ class BuildingRegisterController:
             self.dock, "연속지적도 불러오기", "현재화면의 지적도를 Vworld api로 불러오시겠습니까?")
         if answer != QtWidgets.QMessageBox.StandardButton.Yes:
             return
+        layer = self._load_cadastral()
+        if layer is not None:
+            self._set_status(f"연속지적도 {layer.featureCount():,}필지를 불러와 선택했습니다. "
+                             "조회할 필지를 선택하거나 '현재화면 필지'를 고르세요.", COLOR_OK)
+
+    def _load_cadastral(self):
         spatial = getattr(self.dock, "spatial_tools_controller", None)
         if spatial is None:
             self._set_status("지적도 도구 탭을 찾지 못했습니다.", COLOR_WARN)
-            return
+            return None
         layer = spatial.load_vworld_cadastral()
         if layer is None:
             self._set_status("연속지적도를 불러오지 않았습니다. (지적도 도구 탭 상태 글 참고)", COLOR_WARN)
-            return
+            return None
         self.layer_combo.setLayer(layer)
-        self._set_status(f"연속지적도 {layer.featureCount():,}필지를 불러와 선택했습니다. "
-                         "조회할 필지를 선택하거나 '현재화면 필지'를 고르세요.", COLOR_OK)
+        return layer
+
+    def _load_zone_cadastral(self):
+        picked, reason = self._zone()
+        if picked is None:
+            self._set_status(reason, COLOR_WARN)
+            return None
+        spatial = getattr(self.dock, "spatial_tools_controller", None)
+        if spatial is None:
+            self._set_status("지적도 도구 탭을 찾지 못했습니다.", COLOR_WARN)
+            return None
+        layer = spatial.load_zone_cadastral(*picked)
+        if layer is None:
+            self._set_status("연속지적도를 불러오지 않았습니다. (지적도 도구 탭 상태 글 참고)", COLOR_WARN)
+            return None
+        self.layer_combo.setLayer(layer)
+        return layer
+
+    def _layer_or_api(self):
+        layer = self.layer_combo.currentLayer()
+        if layer is None and self.layer_combo.currentText() == API_LAYER_ITEM:
+            if self.zone_range():
+                layer = self._load_zone_cadastral()
+                return layer, True
+            layer = self._load_cadastral()
+            if layer is None:
+                return None, True
+            if self.radio_selected.isChecked():
+                self.radio_extent.setChecked(True)
+        return layer, False
 
     def _target_parcels(self, layer, pnu_field, with_geometry=False):
+        zone_engine = None
         if self.radio_selected.isChecked():
             features = layer.getSelectedFeatures()
+        elif self.zone_range():
+            picked, _reason = self._zone()
+            zone = QgsGeometry(picked[0])
+            zone.transform(QgsCoordinateTransform(picked[1], layer.crs(), QgsProject.instance()))
+            zone_engine = QgsGeometry.createGeometryEngine(zone.constGet())
+            zone_engine.prepareGeometry()
+            features = layer.getFeatures(QgsFeatureRequest().setFilterRect(zone.boundingBox()))
         else:
             canvas = self.iface.mapCanvas()
             transform = QgsCoordinateTransform(
@@ -321,6 +407,8 @@ class BuildingRegisterController:
             features = layer.getFeatures(QgsFeatureRequest().setFilterRect(rect))
         parcels, invalid, count = {}, 0, 0
         for feature in features:
+            if zone_engine is not None and not zone_engine.intersects(feature.geometry().constGet()):
+                continue
             count += 1
             pnu = normalize_pnu(feature[pnu_field])
             if not pnu or not api.split_pnu(pnu):
@@ -349,9 +437,16 @@ class BuildingRegisterController:
     def start(self):
         if self._running:
             return
-        layer = self.layer_combo.currentLayer()
+        if self.zone_range():
+            _picked, reason = self._zone()
+            if reason:
+                self._set_status(reason, COLOR_WARN)
+                return
+        layer, tried_api = self._layer_or_api()
         if layer is None:
-            self._set_status("지적도 레이어를 고르세요(없으면 옆 [API] 버튼).", COLOR_WARN)
+            if not tried_api:
+                self._set_status("지적도 레이어를 고르세요(없으면 목록 맨 아래 'VWorld API 지적 불러오기').",
+                                 COLOR_WARN)
             return
         pnu_field = self.pnu_combo.currentField()
         if not pnu_field:
@@ -371,6 +466,8 @@ class BuildingRegisterController:
             if self.radio_selected.isChecked():
                 self._set_status(f"'{layer.name()}' 에서 선택한 필지가 없습니다. 필지를 선택하거나 '현재화면 필지'를 고르세요.",
                                  COLOR_WARN)
+            elif self.zone_range():
+                self._set_status(f"'{layer.name()}' 에서 구역계에 걸친 필지가 없습니다.", COLOR_WARN)
             else:
                 self._set_status("지금 화면 안에 필지가 없습니다.", COLOR_WARN)
             return
@@ -484,6 +581,7 @@ class BuildingRegisterController:
         running = self._running
         self._running = None
         lock_widgets(self._input_widgets(), False)
+        self._apply_range_ui()
         self.toggle.set_running(False)
         if running is None:
             return

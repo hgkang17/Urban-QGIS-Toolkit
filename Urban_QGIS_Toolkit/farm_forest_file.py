@@ -1,5 +1,7 @@
 
+import hashlib
 import os
+import re
 
 from qgis.core import (
     QgsApplication,
@@ -24,8 +26,11 @@ from .elevation_analysis_file import (
 )
 from . import download_toggle
 from .download_toggle import DownloadToggle, lock_widgets
-from .vworld_login import cancel_download_task, vworld_download_matching_file
+from .vworld_login import BIG_FILE_MARK, cancel_download_task, vworld_download_matching_file
+from .download_progress_file import DownloadWatcher
 from .wheel_guard import block_wheel
+from .range_select import (
+    RANGE_CANVAS, RANGE_DISTRICT, RANGE_ZONE, RangeSelector, range_rect, range_text, safe_name)
 CADASTRAL_REGISTRY_KIND = "연속지적도"
 
 ZONE_CODE_EXPRESSION = 'substr("MNUM", 21, 6)'
@@ -58,6 +63,85 @@ JIBUN_FIELD_NAMES = ("JIBUN", "지번", "jibun")
 
 CATEGORY_FOLDER = "05. 토지이용규제"
 GROUP_SUFFIX = "농지산지"
+
+
+SETTINGS = "khg_plugin/"
+AREA_MARGIN = 200
+AREA_MAX_PROVINCES = 3
+
+
+def clip_files_to_rect(shp_paths, output_folder, rect, tag):
+    from osgeo import gdal, ogr, osr
+
+    os.makedirs(output_folder, exist_ok=True)
+    clipped = []
+    for shp_path in shp_paths:
+        stem = f"{os.path.splitext(os.path.basename(shp_path))[0]}_{tag}"
+        target = os.path.join(output_folder, stem + ".shp")
+        empty_marker = os.path.join(output_folder, stem + ".없음")
+        if os.path.isfile(target):
+            clipped.append(target)
+            continue
+        if os.path.isfile(empty_marker):
+            continue
+        source = ogr.Open(shp_path)
+        if source is None:
+            raise RuntimeError(f"SHP를 열 수 없습니다: {shp_path}")
+        source_layer = source.GetLayer(0)
+        definition = source_layer.GetLayerDefn()
+        field_names = [definition.GetFieldDefn(i).GetName() for i in range(definition.GetFieldCount())]
+        layer_srs = source_layer.GetSpatialRef()
+        source = None
+        xmin, ymin, xmax, ymax = rect
+        ring = ogr.Geometry(ogr.wkbLinearRing)
+        for x, y in ((xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax), (xmin, ymin)):
+            ring.AddPoint_2D(x, y)
+        clip = ogr.Geometry(ogr.wkbPolygon)
+        clip.AddGeometry(ring)
+        if layer_srs is not None:
+            area_srs = osr.SpatialReference()
+            area_srs.ImportFromEPSG(5186)
+            area_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            layer_srs = layer_srs.Clone()
+            layer_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            clip.Transform(osr.CoordinateTransformation(area_srs, layer_srs))
+        env = clip.GetEnvelope()
+        encoding = "UTF-8"
+        if any(len(name.encode("utf-8", "surrogatepass")) > 10 for name in field_names):
+            encoding = "CP949"
+        work_folder = os.path.join(output_folder, ".작업중")
+        os.makedirs(work_folder, exist_ok=True)
+        work_target = os.path.join(work_folder, stem + ".shp")
+        result = gdal.VectorTranslate(
+            work_target,
+            shp_path,
+            options=gdal.VectorTranslateOptions(
+                format="ESRI Shapefile",
+                spatFilter=[env[0], env[2], env[1], env[3]],
+                clipSrc=clip.ExportToWkt(),
+                layerCreationOptions=[f"ENCODING={encoding}"],
+            ),
+        )
+        if result is None:
+            raise RuntimeError(gdal.GetLastErrorMsg() or "범위 자르기 실패")
+        count = result.GetLayer(0).GetFeatureCount()
+        result = None
+        produced = [name for name in os.listdir(work_folder)
+                    if os.path.splitext(name)[0].casefold() == stem.casefold()]
+        if count == 0:
+            for name in produced:
+                os.remove(os.path.join(work_folder, name))
+            with open(empty_marker, "w", encoding="utf-8") as marker:
+                marker.write(f"{os.path.basename(shp_path)} 에 이 범위 자료가 없습니다.\n")
+            continue
+        for name in produced:
+            os.replace(os.path.join(work_folder, name), os.path.join(output_folder, name))
+        try:
+            os.rmdir(work_folder)
+        except OSError:
+            pass
+        clipped.append(target)
+    return clipped
 
 
 def catalog_dataset_id(item_folder, code):
@@ -174,6 +258,7 @@ class FarmForestController(QtCore.QObject):
     COLOR_HINT = theme.ContinuousThemeController.COLOR_HINT
     COLOR_OK = theme.ContinuousThemeController.COLOR_OK
     COLOR_WARN = theme.ContinuousThemeController.COLOR_UPDATE
+    ZONE_RANGE = True
 
     def __init__(self, iface, dock_widget):
         super().__init__(dock_widget)
@@ -190,6 +275,9 @@ class FarmForestController(QtCore.QObject):
         self._skipped_count = 0
         self._only_missing = False
         self._local_jobs = []
+        self._province_override = None
+        self._area_cache = {}
+        self.range_selector = None
         self._bind_ui()
         self.refresh_action()
 
@@ -207,6 +295,7 @@ class FarmForestController(QtCore.QObject):
         self.load_checkbox = getattr(dock, f"cb_{p}_load_qgis")
         self.progress = getattr(dock, f"progress_{p}")
         self.status = getattr(dock, f"label_{p}_status")
+        self._watcher = DownloadWatcher(None, self.status.setText, self.progress.setValue)
         self.checkboxes = {name: getattr(dock, name) for name in self.checkbox_names()}
         self.jimok_checkboxes = {} if self.PREFIX != "farm" else {
             item[0]: getattr(dock, item[0]) for item in JIMOK_ITEMS if hasattr(dock, item[0])
@@ -252,6 +341,145 @@ class FarmForestController(QtCore.QObject):
             checkbox.toggled.connect(self._warn_jimok_district)
         combos = [combo for combo in (self.province_combo, self.district_combo, self.crs_combo) if combo]
         self._wheel_guard = block_wheel(self, combos)
+        self._bind_area_range()
+
+    def _bind_area_range(self):
+        if not self.ZONE_RANGE:
+            return
+        selector = RangeSelector(self, self.dock_widget, self.PREFIX, f"{SETTINGS}{self.PREFIX}_range", iface=self.iface)
+        if not selector.available:
+            return
+        self.range_selector = selector
+        selector.changed.connect(self._on_range_changed)
+        selector.layer_combo.layerChanged.connect(lambda _layer: self.refresh_action())
+        self._wheel_guard_zone = block_wheel(self, [selector.layer_combo])
+        self._apply_range_lock()
+
+    _area_override = None
+
+    def area_range(self):
+        if self._area_override is not None:
+            return True
+        return self.range_selector is not None and self.range_selector.is_area()
+
+    def _zone_mode(self):
+        return self._area_override is not None or (
+            self.range_selector is not None and self.range_selector.value() == RANGE_ZONE)
+
+    def _apply_range_lock(self, busy=None):
+        if self.range_selector is None:
+            return
+        busy = bool(self._queue) if busy is None else busy
+        self.range_selector.apply_ui(busy)
+        area = self.area_range()
+        self.province_combo.setEnabled(not area and not busy)
+        self.district_combo.setEnabled(
+            not area and not busy and theme.province_can_split(self.province_combo.currentData())
+        )
+
+    def _on_range_changed(self):
+        self._apply_range_lock()
+        self.refresh_action()
+        value = self.range_selector.value()
+        if value == RANGE_ZONE:
+            self._set_status(f"구역계 레이어를 고르고 받으세요(걸친 시도 파일에서 {range_text(True)}만 잘라 불러옴).")
+        elif value == RANGE_CANVAS:
+            self._set_status(f"지도 화면을 맞추고 받으세요(걸친 시도 파일에서 {range_text(False)}만 잘라 불러옴).")
+        else:
+            self._set_status("시도·시군을 고르고 받으세요.")
+
+    def _province_data(self):
+        return self._province_override or self.province_combo.currentData()
+
+    def _area_target(self, refine=False):
+        from qgis.core import QgsCoordinateReferenceSystem
+        from .zone_report_file import transformed
+
+        if self._area_override is not None:
+            geometry, crs, name, box = self._area_override
+        else:
+            picked, reason = self.range_selector.area()
+            if picked is None:
+                return None, reason
+            geometry, crs, name = picked
+            box = range_rect(geometry, crs, zone=self.range_selector.value() == RANGE_ZONE)
+        rect = (round(box.xMinimum()), round(box.yMinimum()), round(box.xMaximum()), round(box.yMaximum()))
+        cached = self._area_cache.get(rect)
+        if cached is None or (refine and not cached["refined"]):
+            zone_4326 = transformed(geometry, crs, QgsCoordinateReferenceSystem("EPSG:4326"))
+            provinces, refined = self._area_provinces(zone_4326, refine)
+            cached = {"provinces": provinces, "refined": refined}
+            self._area_cache[rect] = cached
+        provinces = cached["provinces"]
+        if not provinces:
+            return None, f"'{name}' 범위가 걸친 시도를 찾지 못했습니다(좌표계·위치 확인)."
+        if len(provinces) > AREA_MAX_PROVINCES:
+            return None, (f"'{name}' 범위가 시도 {len(provinces)}곳에 걸쳐 너무 넓습니다. "
+                          "지도를 확대하거나 구역계를 좁혀 주세요.")
+        zone = self._zone_mode()
+        return {
+            "rect": rect,
+            "tag": hashlib.md5(repr(rect).encode()).hexdigest()[:6],
+            "name": name,
+            "group": f"{name} 구역계" if zone else name,
+            "provinces": provinces,
+        }, None
+
+    def _area_provinces(self, zone_4326, refine):
+        from .zone_auto_file import bbox_candidates, regions_from_codes, zone_region_codes
+
+        def provinces_of(codes):
+            found = []
+            for region in regions_from_codes(codes):
+                if region["province"] not in found:
+                    found.append(region["province"])
+            return found
+
+        provinces = provinces_of(bbox_candidates(zone_4326))
+        if not refine or len(provinces) <= 1:
+            return provinces, len(provinces) <= 1
+        api_edit = getattr(self.dock_widget, "input_API", None)
+        api_key = api_edit.text().strip() if api_edit is not None else ""
+        if api_key:
+            from .Kras_api_file import _fetch_vworld_2d_pages
+
+            codes, basis = zone_region_codes(zone_4326, api_key, _fetch_vworld_2d_pages)
+            if basis == "VWorld 시군구 경계":
+                provinces = provinces_of(codes) or provinces
+        return provinces, True
+
+    def area_jobs(self, create=False):
+        target, reason = self._area_target(refine=create)
+        if target is None:
+            self._notes.append((reason, True))
+            return []
+        jobs = []
+        many = len(target["provinces"]) > 1
+        for province in target["provinces"]:
+            self._province_override = province
+            try:
+                part = self.region_jobs(create)
+            finally:
+                self._province_override = None
+            for job in part:
+                if job.get("kind") == "cadastral":
+                    continue
+                where = f"{target['name']} {province[1][-1]}" if many else target["name"]
+                job.update(
+                    city=None, city_codes=set(), city_label=None, city_folder=None, legacy_city_folder=None,
+                    area=target,
+                    area_folder=os.path.join(job["folder"], f"범위_{safe_name(target['group'])}"),
+                    label=re.sub(r" \([^()]*\)$", "", job["label"]) + f" ({where})",
+                    region=where,
+                    top_group=f"●{target['group']} {self.TITLE}",
+                )
+                jobs.append(job)
+        return jobs
+
+    def _cut_area(self, job, shp_paths):
+        self._set_status(f"{job['label']} · 범위로 자르는 중...")
+        area = job["area"]
+        return theme.run_without_freezing(clip_files_to_rect, shp_paths, job["area_folder"], area["rect"], area["tag"])
 
     def checkbox_names(self):
         return [name for name, *_rest in ITEMS]
@@ -275,6 +503,14 @@ class FarmForestController(QtCore.QObject):
 
     def layer_name(self, job, base_date):
         return layer_title(job.get("code", job["name"]), job["region"], base_date)
+
+    BIG_FILE_HINT = "500MB 넘는 파일이라 VWorld 자동 받기 불가 · 사이트에서 직접 받아 폴더에 넣어 주세요"
+
+    def _result_text(self, result, labels):
+        text = f"{result['label']} {labels.get(result.get('status'), '?')}"
+        if result.get("status") == "failed" and BIG_FILE_MARK in (result.get("error") or ""):
+            text += f" ({self.BIG_FILE_HINT})"
+        return text
 
     @staticmethod
     def _quiet_missing(result):
@@ -320,6 +556,8 @@ class FarmForestController(QtCore.QObject):
         return theme.legacy_data_roots()
 
     def _offer_existing(self, for_load=False):
+        if self.area_range():
+            return registry.NEW, None
         jobs = self.build_jobs(create=False)
         if not jobs:
             return registry.NEW, None
@@ -357,6 +595,8 @@ class FarmForestController(QtCore.QObject):
         self._set_status(f"받아 둔 폴더에서 불러옴: {loaded}개 레이어 · {root}", self.COLOR_OK)
 
     def _selected_city(self):
+        if self._province_override is not None:
+            return None
         province = self.province_combo.currentData()
         text = self.district_combo.currentText().strip()
         if not theme.province_can_split(province) or not text or text == theme.ALL_DISTRICTS:
@@ -364,7 +604,12 @@ class FarmForestController(QtCore.QObject):
         return text
 
     def build_jobs(self, create=False):
-        province = self.province_combo.currentData()
+        if self.area_range():
+            return self.area_jobs(create)
+        return self.region_jobs(create)
+
+    def region_jobs(self, create=False):
+        province = self._province_data()
         crs = self.crs_combo.currentData() or "5174"
         _display, folder_names, theme_tokens, _cadastral_tokens, _district_key = province
         folder_label = folder_names[0]
@@ -417,6 +662,7 @@ class FarmForestController(QtCore.QObject):
         self.district_combo.setEnabled(
             not busy and theme.province_can_split(self.province_combo.currentData())
         )
+        self._apply_range_lock(busy)
         if not busy:
             self.refresh_action()
 
@@ -450,6 +696,10 @@ class FarmForestController(QtCore.QObject):
             disconnect_project_location_changed(self._on_project_location_changed)
 
     def primary_action(self):
+        if (self.area_range() and self._jimok_wanted()
+                and not any(box.isChecked() for box in self.checkboxes.values())):
+            self._load_area_jimok_only()
+            return
         state = self.local_state()
         if state == "all":
             self.load_local()
@@ -538,6 +788,8 @@ class FarmForestController(QtCore.QObject):
             row_name=job.get("row_name"),
             check_only=(self._mode == "check"),
         )
+        if self._mode != "check":
+            self._watcher.watch(self._task, self.status.text(), done + 1, self._total)
 
     def _on_job_result(self, result):
         if not self._queue:
@@ -565,8 +817,7 @@ class FarmForestController(QtCore.QObject):
             return
         labels = {"downloaded": "받음", "skipped": "이미 최신", "not_found": "자료 없음", "failed": "실패",
                   "cancelled": "취소"}
-        parts = [f"{r['label']} {labels.get(r.get('status'), '?')}" for r in self._results
-                 if not self._quiet_missing(r)]
+        parts = [self._result_text(r, labels) for r in self._results if not self._quiet_missing(r)]
         for result in self._results:
             line = f"[{labels.get(result.get('status'), '?')}] {result['label']}"
             if result.get("filename"):
@@ -666,7 +917,7 @@ class FarmForestController(QtCore.QObject):
             self._load_city_copy(choice[1])
             return
         loaded = self._load_jobs(jobs)
-        if loaded:
+        if loaded and not self.area_range():
             registry.remember(self.REGISTRY_KIND, self.province_combo.currentData()[0], self._effective_root())
         if loaded:
             self._set_status(f"불러오기 완료: {loaded}개 레이어 · 다운로드 없이 폴더 자료 사용", self.COLOR_OK)
@@ -701,6 +952,8 @@ class FarmForestController(QtCore.QObject):
                 if job["city"] and version[0] == "zip":
                     self._set_status(f"{job['label']} · {job['city']} 자르는 중...")
                     shp_paths = self._cut_city(job, shp_paths)
+                elif job.get("area") and version[0] == "zip":
+                    shp_paths = self._cut_area(job, shp_paths)
             except Exception as error:
                 print(f"{self.LOG_TAG} 준비 실패: {job['label']} · {error}")
                 self._notes.append((f"{job['label']} 불러오기 실패: {error}", True))
@@ -726,6 +979,9 @@ class FarmForestController(QtCore.QObject):
                 project.addMapLayer(layer, False)
                 group.insertLayer(min(order, len(group.children())), layer)
                 loaded += 1
+        area_job = next((job for job in jobs if job.get("area")), None)
+        if area_job is not None and self._jimok_wanted():
+            loaded += self._load_area_jimok(area_job["area"], area_job["top_group"])
         self._flush_jimok_counts()
         if missing:
             self._notes.append(("폴더에 자료 없음: " + ", ".join(missing) + " · [다운로드·불러오기]로 받으세요.", True))
@@ -744,10 +1000,19 @@ class FarmForestController(QtCore.QObject):
         last = name[-1:]
         particle = "이" if "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 else "가"
         where = job.get("province_key") or "시도"
+        if job.get("area"):
+            return f"{job['region']} 범위에는 {name}{particle} 없습니다(VWorld {where} 자료에 0건, 지정된 구역 없음)"
         return f"{job['city']}에는 {name}{particle} 없습니다(VWorld {where} 자료에 0건, 지정된 구역 없음)"
 
     def _warn_jimok_district(self, checked=True):
-        if not checked or self._selected_city():
+        if not checked:
+            return
+        if self.area_range():
+            zone = self._zone_mode()
+            self._set_status(f"지목은 범위({range_text(zone)}) 연속지적도를 VWorld API 로 받아 만듭니다"
+                             "(설정 탭 VWorld 인증키 필요, 한 번 받으면 폴더에 저장해 다시 씀).")
+            return
+        if self._selected_city():
             return
         if theme.province_can_split(self.province_combo.currentData()):
             text = "지목은 시군구 단위로만 제공합니다(연속지적도가 시군구 파일). 시군구를 선택하세요."
@@ -759,7 +1024,7 @@ class FarmForestController(QtCore.QObject):
         return any(box.isChecked() for box in getattr(self, "jimok_checkboxes", {}).values())
 
     def cadastral_jobs(self, province, crs, city, create=False):
-        if not self._jimok_wanted():
+        if not self._jimok_wanted() or self.area_range():
             return []
         _display, folder_names, _theme_tokens, cadastral_tokens, district_key = province
         if not city:
@@ -836,6 +1101,58 @@ class FarmForestController(QtCore.QObject):
                 group.insertLayer(self._jimok_position(group, zone_code), layer)
                 added += 1
         return added
+
+    def _load_area_jimok(self, target, top_group):
+        from qgis.core import QgsGeometry, QgsRectangle
+
+        from .zone_auto_file import (OWNER_FIELD, WGS84, WORK_CRS, cadastral_layer, fetch_cadastral_features,
+                                     run_blocking, save_layer)
+        from .zone_report_file import transformed
+
+        gpkg = os.path.join(self._effective_root(), "●연속지적도 범위",
+                            f"{safe_name(target['group'])}_{target['tag']}.gpkg")
+        try:
+            if not os.path.exists(gpkg):
+                edit = getattr(self.dock_widget, "input_API", None)
+                key = edit.text().strip() if edit is not None else ""
+                if not key:
+                    self._notes.append(("지목: 설정 탭에 VWorld API 인증키가 없어 범위 지적도를 받지 못했습니다", True))
+                    return 0
+                from .Kras_api_file import _fetch_vworld_2d_pages
+
+                self._set_status(f"지목: {target['name']} 범위 연속지적도를 VWorld API 로 받는 중...")
+                area_4326 = transformed(QgsGeometry.fromRect(QgsRectangle(*target["rect"])), WORK_CRS, WGS84)
+                features = run_blocking(fetch_cadastral_features, key, area_4326, _fetch_vworld_2d_pages)
+                if not features:
+                    self._notes.append((f"지목: {target['name']} 범위에 연속지적도가 없습니다", True))
+                    return 0
+                layer = cadastral_layer(features, area_4326, name="연속지적도")
+                index = layer.fields().indexOf(OWNER_FIELD)
+                if index >= 0:
+                    layer.dataProvider().deleteAttributes([index])
+                    layer.updateFields()
+                os.makedirs(os.path.dirname(gpkg), exist_ok=True)
+                save_layer(layer, gpkg, "cadastral", "연속지적도")
+            root = QgsProject.instance().layerTreeRoot()
+            group = root.findGroup(top_group) or root.insertGroup(0, top_group)
+            return self._add_jimok_layers(group, {"district": target["name"]}, [gpkg])
+        except Exception as error:
+            print(f"{self.LOG_TAG} 범위 지목 실패: {error}")
+            self._notes.append((f"지목: 범위 지적도를 받지 못했습니다({error})", True))
+            return 0
+
+    def _load_area_jimok_only(self):
+        target, reason = self._area_target()
+        if target is None:
+            self._set_status(reason, self.COLOR_WARN)
+            return
+        self._set_busy(True)
+        try:
+            loaded = self._load_area_jimok(target, f"●{target['group']} {self.TITLE}")
+            self._flush_jimok_counts()
+        finally:
+            self._set_busy(False)
+        self._set_status(f"{target['name']} 범위 지목: {loaded}개 레이어", self.COLOR_OK if loaded else self.COLOR_WARN)
 
     def _flush_jimok_counts(self):
         counts_all, self._jimok_counts = getattr(self, "_jimok_counts", None), None

@@ -524,6 +524,59 @@ def vworld_backend_search(
         print(f"[ERROR] 루프 예외: {e}")
 
 
+_DOWNLOAD_PROGRESS = {}
+
+
+def _new_progress():
+    import time
+    return {"phase": "list", "method": "", "filename": "", "received": 0, "total": 0,
+            "started": time.time(), "download_started": None}
+
+
+def _start_progress(progress, method, filename, total=0, watch_folder=None, files_before=None):
+    import time
+    progress.update(phase="download", method=method, filename=filename, received=0, total=int(total or 0),
+                    download_started=time.time(), watch_folder=watch_folder, files_before=files_before or {})
+
+
+def _folder_growth(folder, files_before):
+    total = 0
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 0
+    for name in names:
+        path = os.path.join(folder, name)
+        try:
+            stat = os.stat(path)
+        except OSError:
+            continue
+        if not os.path.isfile(path):
+            continue
+        if files_before.get(name) != (stat.st_mtime_ns, stat.st_size):
+            total += stat.st_size
+    return total
+
+
+def download_progress(task):
+    import time
+    state = _DOWNLOAD_PROGRESS.get(task)
+    if not state or state.get("phase") == "done":
+        return None
+    info = dict(state)
+    if info["phase"] == "download" and info.get("watch_folder"):
+        info["received"] = _folder_growth(info["watch_folder"], info.get("files_before") or {})
+    started = info.get("download_started")
+    info["elapsed"] = time.time() - (started or info["started"])
+    info["speed"] = info["received"] / info["elapsed"] if started and info["elapsed"] > 0.5 else 0
+    return info
+
+
+def _track_progress(task, progress):
+    _DOWNLOAD_PROGRESS[task] = progress
+    task.add_done_callback(lambda done_task: _DOWNLOAD_PROGRESS.pop(done_task, None))
+
+
 def cancel_download_task(task):
     if isinstance(task, asyncio.Task) and not task.done():
         task.cancel()
@@ -570,6 +623,7 @@ def vworld_download_named_file(
     os.makedirs(output_directory, exist_ok=True)
 
     started_downloads = []
+    progress = _new_progress()
 
     def on_download(download):
         started_downloads.append(download)
@@ -671,15 +725,11 @@ def vworld_download_named_file(
             target_path = _unique_download_path(output_directory, filename)
 
             page.on("download", on_download)
+            if file_size_kb > _HTTP_DOWNLOAD_MAX_KB:
+                raise RuntimeError(big_file_message(file_size_kb))
+            _start_progress(progress, "크롬", filename, file_size_kb * 1024, output_directory, files_before)
             async with page.expect_download(timeout=120000) as download_info:
-                if file_size_kb > 512000:
-                    checkbox = target_item.locator("input[name='chkDs']")
-                    await checkbox.check(force=True)
-                    await page.get_by_role(
-                        "button", name="선택다운로드", exact=True
-                    ).click()
-                else:
-                    await download_button.click()
+                await download_button.click()
 
             download = await download_info.value
             download_error = await download.failure()
@@ -712,6 +762,7 @@ def vworld_download_named_file(
                 )
             if page is not None:
                 _stop_listening_downloads(page, on_download)
+            progress["phase"] = "done"
             if completed_callback is not None:
                 completed_callback(target_path)
 
@@ -752,6 +803,7 @@ def vworld_download_named_file(
     try:
         loop = asyncio.get_event_loop()
         task = loop.create_task(_download_in_background())
+        _track_progress(task, progress)
 
         def _cancelled_before_start(done_task):
             if done_task.cancelled():
@@ -812,6 +864,14 @@ def reject_installer_zip(path):
 
 
 _HTTP_DOWNLOAD_MAX_KB = 512000
+BIG_FILE_MARK = "500MB 넘는 파일"
+
+
+def big_file_message(size_kb):
+    return (
+        f"VWorld 는 {BIG_FILE_MARK}({int(size_kb) / 1024:,.0f}MB)을 자동으로 받지 못하게 막아 둡니다. "
+        "VWorld 사이트에서 직접 받아(RAON K 다운로드 프로그램 필요) 저장 폴더에 넣어 주세요."
+    )
 
 
 def _fetch_list_page_html(url):
@@ -892,7 +952,7 @@ def _http_find_candidates(detail_url, max_pages, pattern, row_name):
 class _HttpDownloadCancelled(Exception):
     pass
 
-def _http_download_file(url, cookie_header, target_path, cancel_event):
+def _http_download_file(url, cookie_header, target_path, cancel_event, progress=None):
     import urllib.request
     import zipfile
 
@@ -904,6 +964,9 @@ def _http_download_file(url, cookie_header, target_path, cancel_event):
     })
     try:
         with urllib.request.urlopen(request, timeout=60) as response, open(part_path, "wb") as output:
+            length = response.headers.get("Content-Length")
+            if progress is not None and length and length.isdigit():
+                progress["total"] = int(length)
             while True:
                 if cancel_event.is_set():
                     raise _HttpDownloadCancelled()
@@ -911,6 +974,8 @@ def _http_download_file(url, cookie_header, target_path, cancel_event):
                 if not chunk:
                     break
                 output.write(chunk)
+                if progress is not None:
+                    progress["received"] += len(chunk)
         if not zipfile.is_zipfile(part_path):
             raise RuntimeError("zip 이 아닌 응답(로그인이 풀렸거나 받을 수 없는 파일)")
         reject_installer_zip(part_path)
@@ -986,7 +1051,10 @@ def vworld_download_matching_file(
     detail_url=None,
     row_name=None,
 ):
+    progress = _new_progress()
+
     def report(**result):
+        progress["phase"] = "done"
         if result_callback is not None:
             result_callback(result)
 
@@ -1050,10 +1118,14 @@ def vworld_download_matching_file(
 
                 base_date, filename, page_number, target_path = chosen
                 download_args = download_infos.get((base_date, filename, page_number))
+                if download_args and int(download_args[2]) > _HTTP_DOWNLOAD_MAX_KB:
+                    report(status="failed", error=big_file_message(download_args[2]),
+                           filename=filename, base_date=base_date)
+                    return
                 if download_args:
                     import threading
 
-                    ds_id, file_no, _size_kb = download_args
+                    ds_id, file_no, size_kb = download_args
                     file_url = f"{_HTTP_DOWNLOAD_URL}?ds_id={ds_id}&fileNo={file_no}"
                     cancel_event = threading.Event()
                     http_done = False
@@ -1062,8 +1134,9 @@ def vworld_download_matching_file(
                         if not cookie_header:
                             raise RuntimeError("로그인 쿠키 없음")
                         os.makedirs(output_directory, exist_ok=True)
+                        _start_progress(progress, "HTTP", filename, int(size_kb) * 1024)
                         await loop.run_in_executor(
-                            None, _http_download_file, file_url, cookie_header, target_path, cancel_event
+                            None, _http_download_file, file_url, cookie_header, target_path, cancel_event, progress
                         )
                         http_done = True
                     except asyncio.CancelledError:
@@ -1155,20 +1228,11 @@ def vworld_download_matching_file(
                     files_before[existing_name] = (stat.st_mtime_ns, stat.st_size)
 
             page.on("download", on_download)
-            file_match = re.search(r"download\(\s*['\"]([^'\"]+)['\"]\s*,\s*['\"]?(\d+)", onclick_text)
+            if file_size_kb > _HTTP_DOWNLOAD_MAX_KB:
+                raise RuntimeError(big_file_message(file_size_kb))
+            _start_progress(progress, "크롬", filename, file_size_kb * 1024, output_directory, files_before)
             async with page.expect_download(timeout=300000) as download_info:
-                if file_size_kb > 512000 and file_match:
-                    big_url = f"{_HTTP_DOWNLOAD_URL}?ds_id={file_match.group(1)}&fileNo={file_match.group(2)}"
-                    await page.evaluate(
-                        "url => { const f = document.createElement('iframe'); f.style.display = 'none';"
-                        " f.src = url; document.body.appendChild(f); }",
-                        big_url,
-                    )
-                elif file_size_kb > 512000:
-                    await target_item.locator("input[name='chkDs']").check(force=True)
-                    await page.get_by_role("button", name="선택다운로드", exact=True).click()
-                else:
-                    await download_button.click()
+                await download_button.click()
             download = await download_info.value
             download_error = await download.failure()
             if download_error:
@@ -1206,6 +1270,7 @@ def vworld_download_matching_file(
     try:
         loop = asyncio.get_event_loop()
         task = loop.create_task(_download_matching())
+        _track_progress(task, progress)
         task.add_done_callback(lambda done_task: report(status="cancelled") if done_task.cancelled() else None)
         if not loop.is_running():
             _ensure_playwright_event_pump(dock_widget, loop)
