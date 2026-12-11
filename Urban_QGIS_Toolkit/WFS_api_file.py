@@ -25,8 +25,9 @@ from .dict_DB import (
     STYLES_FACILITY_SUPPLY_6, STYLES_FACILITY_CULTURE_6,
     STYLES_FACILITY_DISASTER_6, STYLES_FACILITY_HEALTH_6,
     STYLES_FACILITY_ENV_6, STYLES_FACILITY_ETC_6,
-    wfs_api_dict, wfs_field_cnd, wfs_tree_structure
+    wfs_api_dict, wfs_field_cnd, wfs_tree_structure, WFS_URBAN_PLAN_GROUP_ORDER
 )
+from .utils import ordered_group, sort_ordered_groups
 from .symbol_style_utils import build_symbol_from_style
 from qgis.core import (
     QgsSymbol, QgsApplication,
@@ -478,16 +479,11 @@ def show_all_Vworld_WFS_native(iface, ms):
         return group
 
     group_top = get_or_create_group(root, "도시관리계획도(WFS)")
-    category_names = (
-        "용도지역(WFS)",
-        "용도지구(WFS)",
-        "국토계획구역(WFS)",
-        "도시계획시설(WFS)",
-    )
+    category_names = WFS_URBAN_PLAN_GROUP_ORDER
 
     loaded_layers = []
     for category_name in category_names:
-        category_group = get_or_create_group(group_top, category_name)
+        category_group = ordered_group(group_top, category_name, category_names)
         for layer_name in wfs_tree_structure.get(category_name, []):
             layer = show_map_Vworld_WFS_native(iface, layer_name, ms, add_to_API=False)
             if layer:
@@ -495,4 +491,5 @@ def show_all_Vworld_WFS_native(iface, ms):
                 loaded_layers.append(layer)
             QApplication.processEvents()
 
+    sort_ordered_groups(group_top, category_names)
     return loaded_layers

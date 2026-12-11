@@ -13,6 +13,7 @@ from .elevation_analysis_file import (
     ElevationAnalysisController,
     connect_home_path_placeholder,
     connect_project_location_changed,
+    browse_start_folder,
     default_data_root,
     disconnect_project_location_changed,
     project_home_or_desktop,
@@ -20,6 +21,7 @@ from .elevation_analysis_file import (
 from .dict_DB import UMD_dict
 from .mnum_symbol import apply_mnum_symbol_to_layer, has_mnum_field
 from .utils import check_playwright_installed
+from . import download_toggle
 from .download_toggle import DownloadToggle, lock_widgets
 from .vworld_login import cancel_download_task, vworld_download_matching_file
 from .wheel_guard import block_wheel
@@ -76,13 +78,13 @@ CATALOG = (
         ("10. 수도권정비권역", (("UB101", 30420),)),
     )),
     ("04. 도시계획시설", (
-        ("01. 교통시설", (("UQ161", 30292),)),
-        ("02. 공간시설", (("UQ162", 30289),)),
-        ("03. 유통공급시설", (("UQ163", 30309),)),
-        ("04. 공공문화체육시설", (("UQ164", 30290),)),
-        ("05. 방재시설", (("UQ165", 30303),)),
-        ("06. 보건위생시설", (("UQ166", 30306),)),
-        ("07. 환경기초시설", (("UQ167", 30313),)),
+        ("01. 방재시설", (("UQ165", 30303),)),
+        ("02. 보건위생시설", (("UQ166", 30306),)),
+        ("03. 환경기초시설", (("UQ167", 30313),)),
+        ("04. 교통시설", (("UQ161", 30292),)),
+        ("05. 공간시설", (("UQ162", 30289),)),
+        ("06. 유통공급시설", (("UQ163", 30309),)),
+        ("07. 공공문화체육시설", (("UQ164", 30290),)),
     )),
     ("05. 토지이용규제", (
         ("01. 생태자연도", ()),
@@ -108,6 +110,24 @@ CATALOG = (
         ("18. 상수원보호구역", (("UM710", 30372),)),
     )),
 )
+
+CODE_LAYER_LABELS = {
+    "UJ201": "하천구역",
+    "UJ301": "소하천구역",
+    "UM730": "수변구역(한강)",
+    "UM731": "수변구역(금강)",
+    "UM732": "수변구역(낙동강)",
+    "UM733": "수변구역(영산강·섬진강)",
+}
+
+
+def layer_display_name(stem):
+    match = re.match(r"LSMD_CONT_([A-Z0-9]+)_", stem)
+    label = CODE_LAYER_LABELS.get(match.group(1)) if match else None
+    if not label:
+        return stem
+    return re.sub(r"\((?![\d.]+\))[^()]*\)", f"({label})", stem, count=1)
+
 
 CADASTRAL_FOLDER_SUFFIX = "연속지적도"
 CADASTRAL_DATASETS = {"5174": 30564, "5186": 30563}
@@ -261,6 +281,9 @@ def choose_version(versions, as_of=None):
 def prepare_shapefiles(zip_path):
     folder = os.path.splitext(zip_path)[0]
     new_stem = os.path.basename(folder)
+    from .vworld_login import INSTALLER_ZIP_MESSAGE, installer_only_zip
+    if os.path.isfile(zip_path) and installer_only_zip(zip_path):
+        raise RuntimeError(f"{os.path.basename(zip_path)}: {INSTALLER_ZIP_MESSAGE} (이 ZIP 은 지우고 다시 넣어 주세요)")
     if not os.path.isdir(folder):
         if not os.path.isfile(zip_path):
             return []
@@ -311,14 +334,34 @@ def run_without_freezing(function, *args):
     return outcome.get("value")
 
 
+def _catalog_names():
+    names = set()
+    for category, items in CATALOG:
+        names.add(group_display_name(category))
+        names.update(group_display_name(item) for item, _datasets in items)
+    return names
+
+
 def resolve_child_folder(parent, default_name, create=True):
     number_match = re.match(r"^(\d+\.)", default_name)
     if number_match and os.path.isdir(parent):
+        exact = os.path.join(parent, default_name)
+        if os.path.isdir(exact):
+            return exact
+        bare = group_display_name(default_name)
+        folders = [name for name in sorted(os.listdir(parent)) if os.path.isdir(os.path.join(parent, name))]
+        for name in folders:
+            if group_display_name(name) == bare:
+                return os.path.join(parent, name)
         prefix = number_match.group(1)
-        for name in sorted(os.listdir(parent)):
-            path = os.path.join(parent, name)
-            if os.path.isdir(path) and name.startswith(prefix):
-                return path
+
+        def base(name):
+            return re.sub(r"\(.*\)$", "", group_display_name(name)).strip()
+
+        others = _catalog_names() - {base(default_name)}
+        for name in folders:
+            if name.startswith(prefix) and base(name) not in others:
+                return os.path.join(parent, name)
     path = os.path.join(parent, default_name)
     if create:
         os.makedirs(path, exist_ok=True)
@@ -441,6 +484,9 @@ def extract_district(shp_path, output_folder, city, codes):
     definition = source.GetLayer(0).GetLayerDefn()
     field_names = [definition.GetFieldDefn(i).GetName() for i in range(definition.GetFieldCount())]
     source = None
+    encoding = "UTF-8"
+    if any(len(name.encode("utf-8", "surrogatepass")) > 10 for name in field_names):
+        encoding = "CP949"
     where = district_filter(field_names, codes)
     if where is None:
         raise RuntimeError(f"시군구 코드 필드({DISTRICT_CODE_FIELD}·MNUM)가 없어 자를 수 없습니다")
@@ -455,7 +501,7 @@ def extract_district(shp_path, output_folder, city, codes):
         options=gdal.VectorTranslateOptions(
             format="ESRI Shapefile",
             where=where,
-            layerCreationOptions=["ENCODING=UTF-8"],
+            layerCreationOptions=[f"ENCODING={encoding}"],
         ),
     )
     if result is None:
@@ -589,7 +635,12 @@ def offer_existing_data(parent, kind, key, current_root, jobs_at, what,
     rows = []
     for root in candidates:
         found, total, newest = summary(root)
-        rows.append((root, f"최신 기준일 {newest} · 체크한 {total}개 중 {found}개 있음"))
+        if total <= 1:
+            rows.append((root, f"최신 기준일 {newest}"))
+        elif found == total:
+            rows.append((root, f"최신 기준일 {newest} · 받을 자료 {total}개 모두 있음"))
+        else:
+            rows.append((root, f"최신 기준일 {newest} · 받을 자료 {total}개 중 {found}개만 있음"))
     where = f"{candidates[0]} 폴더에" if len(candidates) == 1 else "아래 폴더에"
     if city and for_load:
         how = f"{city}{object_particle(city)} 잘라 불러올까요?"
@@ -627,6 +678,9 @@ class ContinuousThemeController(QtCore.QObject):
         self._cancel_requested = False
         self._cancelled_count = 0
         self._root_override = None
+        self._only_missing = False
+        self._local_jobs = []
+        self._update_labels = []
         self._bind_ui()
 
     def _bind_ui(self):
@@ -643,7 +697,7 @@ class ContinuousThemeController(QtCore.QObject):
         self.load_checkbox = dock.cb_theme_load_qgis
         self.check_button = dock.btn_theme_check_update
         self.download_button = dock.btn_theme_download
-        self.load_button = dock.btn_theme_load
+        self.load_button = getattr(dock, "btn_theme_load", None)
         self.progress = dock.progress_theme
         self.status = dock.label_theme_status
 
@@ -677,8 +731,9 @@ class ContinuousThemeController(QtCore.QObject):
         self.tree.itemExpanded.connect(self._update_expand_toggle_text)
         self.tree.itemCollapsed.connect(self._update_expand_toggle_text)
         self.check_toggle = DownloadToggle(self.check_button, self.check_updates, self.cancel, "확인")
-        self.download_toggle = DownloadToggle(self.download_button, self.start_download, self.cancel)
-        self.load_button.clicked.connect(self.load_selected)
+        self.download_toggle = DownloadToggle(self.download_button, self.primary_action, self.cancel)
+        if self.load_button is not None:
+            self.load_button.clicked.connect(self.load_selected)
         self.tree.itemChanged.connect(self._on_item_changed)
         self._wheel_guard = block_wheel(
             self,
@@ -801,6 +856,7 @@ class ContinuousThemeController(QtCore.QObject):
 
     def _on_item_changed(self, *_args):
         jobs = self._job_items()
+        self._refresh_action()
         self._update_check_toggle_text()
         if not self._jobs:
             self.status.setStyleSheet(f"color: {self.COLOR_HINT};")
@@ -808,7 +864,7 @@ class ContinuousThemeController(QtCore.QObject):
 
     def _choose_root(self):
         path = QtWidgets.QFileDialog.getExistingDirectory(
-            self.dock_widget, "연속주제도 저장 폴더", self.root_edit.text().strip()
+            self.dock_widget, "연속주제도 저장 폴더", browse_start_folder(self.root_edit.text())
         )
         if path:
             self.root_edit.setText(os.path.normpath(path))
@@ -906,10 +962,48 @@ class ContinuousThemeController(QtCore.QObject):
         index = self.load_date_combo.findData(current)
         self.load_date_combo.setCurrentIndex(index if index >= 0 else 0)
         self.load_date_combo.blockSignals(False)
+        self._refresh_action()
+
+    def local_state(self):
+        try:
+            jobs = self.build_jobs(create=False)
+        except Exception:
+            return "none"
+        if not jobs:
+            return "none"
+        have = sum(1 for job in jobs if local_source(job) is not None)
+        return "all" if have == len(jobs) else ("some" if have else "none")
+
+    def _refresh_action(self, *_args):
+        if not hasattr(self, "download_toggle"):
+            return
+        if getattr(self, "_action_timer", None) is None:
+            self._action_timer = QtCore.QTimer(self)
+            self._action_timer.setSingleShot(True)
+            self._action_timer.timeout.connect(self._apply_action_state)
+        self._action_timer.start(0)
+
+    def _apply_action_state(self):
+        try:
+            download_toggle.set_action_state(self.download_toggle, self.local_state())
+        except RuntimeError:
+            pass
+
+    def primary_action(self):
+        state = self.local_state()
+        self._apply_action_state()
+        if state == "all":
+            self.load_selected()
+        else:
+            self.start_download(only_missing=(state == "some"))
 
     def _set_item_state(self, item, text, color):
-        item.setText(1, text)
-        item.setForeground(1, QtGui.QBrush(QtGui.QColor(color)))
+        blocked = self.tree.blockSignals(True)
+        try:
+            item.setText(1, text)
+            item.setForeground(1, QtGui.QBrush(QtGui.QColor(color)))
+        finally:
+            self.tree.blockSignals(blocked)
 
     def _ready_for_vworld(self):
         return vworld_ready(self.iface, self.dock_widget, self._effective_root())
@@ -935,7 +1029,7 @@ class ContinuousThemeController(QtCore.QObject):
     def check_updates(self):
         self._start_queue("check")
 
-    def start_download(self):
+    def start_download(self, only_missing=False):
         if self._jobs:
             return
         choice = offer_existing_data(
@@ -953,6 +1047,7 @@ class ContinuousThemeController(QtCore.QObject):
             self._load_city_copy(root)
             return
         self._root_override = root if action == registry.UPDATE else None
+        self._only_missing = only_missing and action != registry.UPDATE
         self._start_queue("download")
         if not self._jobs:
             self._root_override = None
@@ -990,12 +1085,18 @@ class ContinuousThemeController(QtCore.QObject):
         self.status.setStyleSheet(f"color: {self.COLOR_OK};")
         self.status.setText(f"받아 둔 폴더에서 불러옴: {loaded}개 레이어 · {root}")
 
-    def _start_queue(self, mode):
+    def _start_queue(self, mode, jobs=None):
+        only_missing, self._only_missing = self._only_missing, False
         if self._jobs:
             return
         if not self._ready_for_vworld():
             return
-        jobs = self.build_jobs(create=(mode == "download"))
+        if jobs is None:
+            jobs = self.build_jobs(create=(mode == "download"))
+        self._local_jobs = []
+        if mode == "download" and only_missing:
+            self._local_jobs = [job for job in jobs if local_source(job) is not None]
+            jobs = [job for job in jobs if local_source(job) is None]
         if not jobs:
             self._warn_status("받을 항목을 체크해 주세요.")
             return
@@ -1080,7 +1181,9 @@ class ContinuousThemeController(QtCore.QObject):
         else:
             summary = self._download_summary()
             if self.load_checkbox.isChecked():
-                loaded = self._load_jobs([result["job"] for result in self._results], as_of=None)
+                loaded = self._load_jobs(
+                    [result["job"] for result in self._results] + self._local_jobs, as_of=None
+                )
                 summary += f" · QGIS 불러옴 {loaded}"
         if self._cancelled_count:
             summary = f"취소됨 · 남은 {self._cancelled_count}개 건너뜀 · " + summary
@@ -1106,6 +1209,21 @@ class ContinuousThemeController(QtCore.QObject):
             self._root_override = None
             self._refresh_local()
         self._total = 0
+        self._local_jobs = []
+        if mode == "check" and self._update_labels and not self._cancelled_count:
+            labels, self._update_labels = self._update_labels, []
+            QtCore.QTimer.singleShot(0, lambda: self._offer_updates(labels))
+
+    def _offer_updates(self, labels):
+        if self._jobs:
+            return
+        what = f"{self.province_combo.currentText()} 연속주제도"
+        if not download_toggle.ask_download_updates(self.dock_widget, len(labels), what):
+            return
+        jobs = [job for job in self.build_jobs(create=True) if job["label"] in labels]
+        if jobs:
+            self._root_override = None
+            self._start_queue("download", jobs=jobs)
 
     def _download_summary(self):
         counts = {}
@@ -1118,6 +1236,7 @@ class ContinuousThemeController(QtCore.QObject):
 
     def _show_check_results(self):
         by_item = {}
+        self._update_labels = []
         for result in self._results:
             by_item.setdefault(id(result["job"]["item"]), []).append(result)
         update_count = 0
@@ -1136,6 +1255,7 @@ class ContinuousThemeController(QtCore.QObject):
                     remote_newest = remote
                 if remote and is_newer(remote, local):
                     needs_update = True
+                    self._update_labels.append(job["label"])
             if remote_newest is None:
                 self._set_item_state(item, f"로컬 {local_newest or '없음'} · VWorld 자료 없음", self.COLOR_HINT)
             elif needs_update:
@@ -1145,7 +1265,7 @@ class ContinuousThemeController(QtCore.QObject):
                 )
             else:
                 self._set_item_state(item, f"최신 {remote_newest}", self.COLOR_OK)
-        return f"갱신 확인 완료: 갱신 있음 {update_count}개 항목 (빨간 글씨) · [신규 다운로드]를 누르면 새 기준일만 받습니다"
+        return f"갱신 확인 완료: 갱신 있음 {update_count}개 항목 (빨간 글씨)"
 
     def cancel(self):
         if not self._jobs:
@@ -1230,7 +1350,7 @@ class ContinuousThemeController(QtCore.QObject):
                 if key in opened:
                     continue
                 layer = QgsVectorLayer(
-                    shp_path, os.path.splitext(os.path.basename(shp_path))[0], "ogr"
+                    shp_path, layer_display_name(os.path.splitext(os.path.basename(shp_path))[0]), "ogr"
                 )
                 if not layer.isValid():
                     print(f"[연속주제도] 불러오기 실패: {shp_path}")
@@ -1241,7 +1361,9 @@ class ContinuousThemeController(QtCore.QObject):
                 target_group = category_group(top_group, category_name)
                 touched_groups[top_name] = top_group
                 project.addMapLayer(layer, False)
-                target_group.addLayer(layer)
+                node = target_group.addLayer(layer)
+                if node is not None:
+                    node.setExpanded(False)
                 opened.add(key)
                 loaded += 1
                 self._apply_style(layer)

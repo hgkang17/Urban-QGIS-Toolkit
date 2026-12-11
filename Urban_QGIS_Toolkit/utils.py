@@ -1,7 +1,9 @@
 import os
 import subprocess
 import threading
-from qgis.PyQt.QtWidgets import QMessageBox
+from qgis.PyQt.QtWidgets import QMessageBox, QApplication, QAction
+from qgis.PyQt.QtGui import QKeySequence
+from qgis.PyQt.QtCore import Qt, QObject, QEvent
 
 def run_installer_background(qgis_path, qgis_version, commands, startupinfo):
     try:
@@ -99,3 +101,80 @@ def check_playwright_installed(iface):
             print("[WARN] 유효한 QGIS 설치 환경을 찾지 못했습니다.")
 
         return False
+
+
+def _group_rank(node, order):
+    from qgis.core import QgsLayerTree
+
+    if QgsLayerTree.isGroup(node) and node.name() in order:
+        return order.index(node.name())
+    return None
+
+
+def ordered_group(parent, name, order):
+    group = parent.findGroup(name)
+    if group is not None:
+        return group
+    rank = order.index(name) if name in order else len(order)
+    children = parent.children()
+    index = None
+    for position, child in enumerate(children):
+        child_rank = _group_rank(child, order)
+        if child_rank is None:
+            continue
+        if child_rank > rank:
+            index = position
+            break
+        index = position + 1
+    return parent.insertGroup(0 if index is None else index, name)
+
+
+def sort_ordered_groups(parent, order):
+    positions = [i for i, child in enumerate(parent.children()) if _group_rank(child, order) is not None]
+    nodes = [parent.children()[i] for i in positions]
+    desired = sorted(nodes, key=lambda node: _group_rank(node, order))
+    if desired == nodes:
+        return
+    clones = [node.clone() for node in desired]
+    for node in nodes:
+        parent.removeChildNode(node)
+    for position, clone in zip(positions, clones):
+        parent.insertChildNode(position, clone)
+
+
+class _CopyKeyFilter(QObject):
+
+    def __init__(self, copy_key, parent):
+        super().__init__(parent)
+        self.copy_key = copy_key
+
+    def eventFilter(self, watched, event):
+        if event.type() in (QEvent.ShortcutOverride, QEvent.KeyPress) and event.matches(QKeySequence.Copy):
+            if event.type() == QEvent.KeyPress:
+                self.copy_key()
+            event.accept()
+            return event.type() == QEvent.KeyPress
+        return False
+
+
+def allow_key_copy(line_edit):
+    def copy_key():
+        text = line_edit.selectedText() or line_edit.text()
+        QApplication.clipboard().setText(text.strip())
+
+    key_filter = _CopyKeyFilter(copy_key, line_edit)
+    line_edit.installEventFilter(key_filter)
+    line_edit.setContextMenuPolicy(Qt.CustomContextMenu)
+
+    def show_menu(pos):
+        menu = line_edit.createStandardContextMenu()
+        copy_action = QAction("인증키 복사", menu)
+        copy_action.triggered.connect(copy_key)
+        actions = menu.actions()
+        menu.insertAction(actions[0] if actions else None, copy_action)
+        if actions:
+            menu.insertSeparator(actions[0])
+        menu.exec_(line_edit.mapToGlobal(pos))
+        menu.deleteLater()
+
+    line_edit.customContextMenuRequested.connect(show_menu)

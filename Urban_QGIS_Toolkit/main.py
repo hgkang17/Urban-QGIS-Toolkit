@@ -37,9 +37,12 @@ from .WFS_api_file import (
     show_map_Vworld_WFS,
 )
 from .dict_DB import tree_structure, group_data, wfs_tree_structure
+from .dict_DB import URBAN_PLAN_GROUP_ORDER, WFS_URBAN_PLAN_GROUP_ORDER
+from .utils import ordered_group, sort_ordered_groups, allow_key_copy
 from .Vworld_sate_file import load_vworld_satellite
 from .zoom_file import activate_drag_zoom
 from .city_zoom_file import show_city_menu
+from .blank_polygon_file import create_blank_polygon_layer
 from .SymBol_CopyPaste_file import copy_symbol, paste_symbol
 from .Symbol_tools_file import clear_symbol, clear_symbol_fill_this, clear_symbol_outline_this, fill_symbol_del,outline_symbol_del, open_symbol_color_dialog, set_white_outline, set_red_dashdotdot_outline
 from .select_layer_file import isolate_selected_layers, restore_previous_visibility, move_selected_to_top
@@ -60,6 +63,7 @@ from .topo_map_file import setup_topo_map_tab
 from .ecvam_file import setup_ecvam
 from .building_register_file import setup_building_register_tab
 from .building_classify_file import setup_building_classify
+from .zone_report_file import setup_zone_report
 from .region_search import install_region_search
 from .wheel_guard import block_combo_wheel, use_styled_combo_items
 from .main_tab_buttons import setup_main_tab_buttons, fit_tab_heights
@@ -114,6 +118,7 @@ class GuiDockWidget(QDockWidget):
         self.ecvam_controller = setup_ecvam(self.iface, self)
         self.building_register_controller = setup_building_register_tab(self.iface, self)
         self.building_classify_controller = setup_building_classify(self.iface, self)
+        self.zone_report_controller = setup_zone_report(self.iface, self)
         self.region_searches = install_region_search(self)
         self.tab_height_fitter = fit_tab_heights(self)
         self.combo_wheel_guard = block_combo_wheel(self)
@@ -149,6 +154,7 @@ class GuiDockWidget(QDockWidget):
 
         self.btn_zoom.clicked.connect(lambda: activate_drag_zoom(self.iface))
         self.btn_city_zoom.clicked.connect(lambda: show_city_menu(self, self.iface, self.btn_city_zoom))
+        self.btn_new_polygon.clicked.connect(lambda: create_blank_polygon_layer(self.iface, self))
         self.btn_jpg_export.clicked.connect(lambda: export_canvas_to_jpg(self.iface, self))
         self.btn_select_layer.clicked.connect(lambda: isolate_selected_layers(self.iface, self))
         self.btn_select_layer_up.clicked.connect(lambda: move_selected_to_top(self.iface, self))
@@ -281,6 +287,9 @@ class GuiDockWidget(QDockWidget):
 
         self.cb_save_PW.setChecked(save_pw)
         self.input_pw.setText(settings.value("khg_plugin/vworld_password", ""))
+
+        for key_edit in (self.input_API, self.input_datagokr_key, self.input_ecvam_key):
+            allow_key_copy(key_edit)
 
         api_key_getter = lambda: self.input_API.text() if hasattr(self, 'input_API') else ""
         install_address_autocomplete(self.input_search_kakao, api_key_getter)
@@ -427,7 +436,7 @@ class GuiDockWidget(QDockWidget):
             def get_or_create_group(parent, name):
                 group = parent.findGroup(name)
                 if not group:
-                    group = parent.insertGroup(0, name)
+                    group = ordered_group(parent, name, WFS_URBAN_PLAN_GROUP_ORDER)
                 return group
 
             target_group_name = item.parent().text() if item.parent() else None
@@ -455,10 +464,11 @@ class GuiDockWidget(QDockWidget):
                 return group
 
             group_top = get_or_create_group(root, "도시관리계획도(API)")
-            group_zoning = get_or_create_group(group_top, "용도지역")
-            group_District = get_or_create_group(group_top, "용도지구")
-            group_zone = get_or_create_group(group_top, "구역")
-            group_facility = get_or_create_group(group_top, "도시계획시설")
+            group_zoning = ordered_group(group_top, "용도지역", URBAN_PLAN_GROUP_ORDER)
+            group_District = ordered_group(group_top, "용도지구", URBAN_PLAN_GROUP_ORDER)
+            group_zone = ordered_group(group_top, "구역", URBAN_PLAN_GROUP_ORDER)
+            group_facility = ordered_group(group_top, "도시계획시설", URBAN_PLAN_GROUP_ORDER)
+            sort_ordered_groups(group_top, URBAN_PLAN_GROUP_ORDER)
 
             category_groups = [
                 ("도시계획시설", group_facility),
@@ -483,7 +493,7 @@ class GuiDockWidget(QDockWidget):
                     if name == "도시관리계획도(API)":
                         group = parent.insertGroup(0, name)
                     else:
-                        group = parent.insertGroup(0, name)
+                        group = ordered_group(parent, name, URBAN_PLAN_GROUP_ORDER)
                 return group
 
             standalone_categories = ("토지이용", "산업단지", "기타")

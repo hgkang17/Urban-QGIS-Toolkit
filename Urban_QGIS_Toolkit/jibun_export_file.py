@@ -26,11 +26,15 @@ from qgis.core import (
 )
 
 from .elevation_analysis_file import (
+    browse_start_folder,
     connect_home_path_placeholder,
+    connect_project_location_changed,
     default_data_root,
+    disconnect_project_location_changed,
     setup_elevation_analysis,
 )
 from . import download_registry as registry
+from . import download_toggle
 from .download_toggle import DownloadToggle, lock_widgets
 from .vworld_login import cancel_download_task
 
@@ -151,12 +155,13 @@ class JibunExportTabController(QtCore.QObject):
         self._bind_ui()
         self.landprice_controller = LandPriceController(self)
         self._connect_signals()
+        self.layer_combo.setCurrentIndex(self.layer_combo.findText(self.API_LAYER_ITEM))
         self._on_layer_changed(self.layer_combo.currentLayer())
 
     def _bind_ui(self):
         dock = self.dock_widget
         self.tab = dock.tab_spatial_tools
-        self.load_cadastral_button = dock.btn_jibun_load_cadastral
+        self.load_cadastral_button = getattr(dock, "btn_jibun_load_cadastral", None)
         self.layer_combo = dock.combo_jibun_layer
         self.detect_layer_button = dock.btn_jibun_detect_layer
         self.jibun_tool_tabs = dock.tabs_jibun_tools
@@ -197,7 +202,7 @@ class JibunExportTabController(QtCore.QObject):
         self.download_root_browse = dock.btn_jibun_download_root_browse
         self.download_button = dock.btn_jibun_download_cadastral
         self.check_button = dock.btn_jibun_check_update
-        self.load_local_button = dock.btn_jibun_load_local
+        self.load_local_button = getattr(dock, "btn_jibun_load_local", None)
         self.load_checkbox = dock.cb_jibun_load_qgis
         self._download_mode = None
 
@@ -228,16 +233,7 @@ class JibunExportTabController(QtCore.QObject):
         }
         refresh_icon = QgsApplication.getThemeIcon("mActionRefresh.svg")
         self.detect_layer_button.setIcon(refresh_icon)
-        self.load_cadastral_button.setText("API")
-        self.load_cadastral_button.setFixedWidth(34)
-        self.load_cadastral_button.setFixedHeight(self.detect_layer_button.sizeHint().height())
-        self.load_cadastral_button.setStyleSheet(
-            "QPushButton { font-weight: 700; font-size: 8pt; color: rgb(42, 120, 214); padding: 0px;"
-            " background-color: rgb(253, 253, 253); border: 1px solid rgb(173, 173, 173); border-radius: 2px; }"
-            "QPushButton:hover { background-color: rgb(229, 241, 251); border-color: rgb(0, 120, 215); }"
-            "QPushButton:pressed { background-color: rgb(204, 228, 247); }"
-            "QPushButton:disabled { color: rgb(160, 160, 160); }"
-        )
+        self.layer_combo.setAdditionalItems([self.API_LAYER_ITEM])
         for detect_button in self.field_detect_buttons.values():
             detect_button.setIcon(refresh_icon)
 
@@ -264,16 +260,24 @@ class JibunExportTabController(QtCore.QObject):
         self.elevation_controller = setup_elevation_analysis(self.iface, dock)
 
     def _connect_signals(self):
-        self.load_cadastral_button.clicked.connect(self._ask_load_vworld_cadastral)
+        if self.load_cadastral_button is not None:
+            self.load_cadastral_button.clicked.connect(self._ask_load_vworld_cadastral)
         self.download_province_combo.currentIndexChanged.connect(self._populate_download_districts)
         self._download_task = None
         self.download_toggle = DownloadToggle(
-            self.download_button, self.download_cadastral_shp, self.cancel_cadastral_download
+            self.download_button, self.primary_cadastral_action, self.cancel_cadastral_download
         )
         self.check_toggle = DownloadToggle(
             self.check_button, self.check_cadastral_update, self.cancel_cadastral_download, "확인"
         )
-        self.load_local_button.clicked.connect(self.load_local_cadastral)
+        if self.load_local_button is not None:
+            self.load_local_button.clicked.connect(self.load_local_cadastral)
+        self.download_province_combo.currentIndexChanged.connect(self.refresh_cadastral_action)
+        self.download_district_combo.currentTextChanged.connect(self.refresh_cadastral_action)
+        self.download_crs_combo.currentIndexChanged.connect(self.refresh_cadastral_action)
+        self.download_root_edit.textChanged.connect(self.refresh_cadastral_action)
+        connect_project_location_changed(self._on_project_location_changed)
+        self.refresh_cadastral_action()
         self.download_root_browse.clicked.connect(self._choose_download_root)
         self.detect_layer_button.clicked.connect(self.detect_cadastral_layer)
         for role, detect_button in self.field_detect_buttons.items():
@@ -298,7 +302,14 @@ class JibunExportTabController(QtCore.QObject):
             combo.fieldChanged.connect(self._refresh_classification_source_labels)
 
     CADASTRAL_2D_NAME = "연속지적도"
+    API_LAYER_ITEM = "현재화면 VWorld API 지적 불러오기"
     CADASTRAL_GROUP_NAME = "토지이용"
+
+    def _layer_or_api(self):
+        layer = self.layer_combo.currentLayer()
+        if layer is None and self.layer_combo.currentText() == self.API_LAYER_ITEM:
+            layer = self.load_vworld_cadastral()
+        return layer
 
     def _ask_load_vworld_cadastral(self):
         answer = QtWidgets.QMessageBox.question(
@@ -313,7 +324,9 @@ class JibunExportTabController(QtCore.QObject):
             self.load_vworld_cadastral()
 
     def load_vworld_cadastral(self):
-        self.load_cadastral_button.setEnabled(False)
+        if self.load_cadastral_button is not None:
+            self.load_cadastral_button.clearFocus()
+            self.load_cadastral_button.setEnabled(False)
         self.status.setStyleSheet("color: rgb(85, 93, 109);")
         self.status.setText("VWorld 연속지적도를 불러오는 중...")
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
@@ -330,7 +343,8 @@ class JibunExportTabController(QtCore.QObject):
             return None
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
-            self.load_cadastral_button.setEnabled(True)
+            if self.load_cadastral_button is not None:
+                self.load_cadastral_button.setEnabled(True)
 
         if layer is None:
             self.status.setText("연속지적도를 불러오지 않았습니다.")
@@ -375,7 +389,7 @@ class JibunExportTabController(QtCore.QObject):
 
     def _choose_download_root(self):
         path = QtWidgets.QFileDialog.getExistingDirectory(
-            self.dock_widget, "연속지적도 저장 폴더", self._download_root()
+            self.dock_widget, "연속지적도 저장 폴더", browse_start_folder(self._download_root())
         )
         if path:
             self.download_root_edit.setText(os.path.normpath(path))
@@ -417,6 +431,30 @@ class JibunExportTabController(QtCore.QObject):
         self.check_toggle.set_running(busy and mode == "check")
         if busy:
             (self.download_button if mode == "check" else self.check_button).setEnabled(False)
+        else:
+            self.refresh_cadastral_action()
+
+    def cadastral_local_state(self):
+        job = self.cadastral_download_job(create=False)
+        if job is None:
+            return "none"
+        return "all" if theme_module.local_versions(job["folder"], job["version_regex"]) else "none"
+
+    def refresh_cadastral_action(self, *_args):
+        download_toggle.set_action_state(self.download_toggle, self.cadastral_local_state())
+
+    def _on_project_location_changed(self, *_args):
+        try:
+            if not self.download_root_edit.text().strip():
+                self.refresh_cadastral_action()
+        except RuntimeError:
+            disconnect_project_location_changed(self._on_project_location_changed)
+
+    def primary_cadastral_action(self):
+        if self.cadastral_local_state() == "all":
+            self.load_local_cadastral()
+        else:
+            self.download_cadastral_shp()
 
     def cancel_cadastral_download(self):
         self.download_status.setStyleSheet("color: rgb(180, 45, 45);")
@@ -444,6 +482,9 @@ class JibunExportTabController(QtCore.QObject):
             self._on_cadastral_downloaded({"status": "reused", "path": version[2]}, job)
             return
         self._root_override = other_root if action == registry.UPDATE else None
+        self._start_cadastral_vworld()
+
+    def _start_cadastral_vworld(self):
         if not theme_module.vworld_ready(self.iface, self.dock_widget, self._download_root()):
             self._root_override = None
             return
@@ -491,9 +532,9 @@ class JibunExportTabController(QtCore.QObject):
                 if theme_module.is_newer(remote, local):
                     self.download_status.setStyleSheet("color: rgb(180, 45, 45);")
                     self.download_status.setText(
-                        f"연속지적도 {job['district']}: 폴더 {local or '없음'} → VWorld {remote} 갱신 있음 · "
-                        "[신규 다운로드]를 누르면 새 기준일만 받습니다."
+                        f"연속지적도 {job['district']}: 폴더 {local or '없음'} → VWorld {remote} 갱신 있음"
                     )
+                    QtCore.QTimer.singleShot(0, lambda: self._offer_cadastral_update(job))
                 else:
                     self.download_status.setStyleSheet("color: rgb(22, 125, 72);")
                     self.download_status.setText(f"연속지적도 {job['district']}: 최신 {remote} (갱신 없음)")
@@ -507,6 +548,13 @@ class JibunExportTabController(QtCore.QObject):
                 self._show_download_error(f"갱신 확인 실패: {result.get('error', status)}")
         finally:
             self._set_download_busy(False)
+
+    def _offer_cadastral_update(self, job):
+        if self._download_mode is not None:
+            return
+        if download_toggle.ask_download_updates(self.dock_widget, 1, f"연속지적도 {job['district']}"):
+            self._root_override = None
+            self._start_cadastral_vworld()
 
     def load_local_cadastral(self):
         job = self.cadastral_download_job(create=False)
@@ -524,8 +572,9 @@ class JibunExportTabController(QtCore.QObject):
                 if choice is not None:
                     self.download_status.setStyleSheet("color: rgb(180, 45, 45);")
                     self.download_status.setText(
-                        f"받아 둔 '{job['district']}' 연속지적도가 없습니다. [신규 다운로드]로 받아 주세요."
+                        f"받아 둔 '{job['district']}' 연속지적도가 없습니다. [다운로드·불러오기]로 받아 주세요."
                     )
+                self.refresh_cadastral_action()
                 return
             job = self._cadastral_jobs_at(choice[1])[0]
             versions = theme_module.local_versions(job["folder"], job["version_regex"])
@@ -538,7 +587,9 @@ class JibunExportTabController(QtCore.QObject):
     def _on_cadastral_downloaded(self, result, job):
         try:
             self.download_toggle.set_running(False)
+            self.download_button.clearFocus()
             self.download_button.setEnabled(False)
+            self.check_button.clearFocus()
             self.check_button.setEnabled(False)
             status = result.get("status")
             if status == "cancelled":
@@ -912,7 +963,7 @@ class JibunExportTabController(QtCore.QObject):
         return answer == QtWidgets.QMessageBox.StandardButton.Yes
 
     def run_export(self):
-        layer = self.layer_combo.currentLayer()
+        layer = self._layer_or_api()
         field_name = self.field_combo.currentField()
         raw_dxf_path = self.dxf_path.text().strip()
         raw_point_path = self.point_path.text().strip()
@@ -942,6 +993,7 @@ class JibunExportTabController(QtCore.QObject):
         self.dxf_path.setText(dxf_path)
         if point_path:
             self.point_path.setText(point_path)
+        self.run_button.clearFocus()
         self.run_button.setEnabled(False)
         self.progress.setValue(0)
         self.status.setStyleSheet("color: rgb(85, 93, 109);")
@@ -1000,7 +1052,7 @@ class JibunExportTabController(QtCore.QObject):
             self.run_button.setEnabled(True)
 
     def apply_jimok_categorization(self):
-        layer = self.layer_combo.currentLayer()
+        layer = self._layer_or_api()
         if layer is None:
             self._warn("지목별로 분류할 지적도 폴리곤 레이어를 선택하세요.")
             return None
@@ -1234,7 +1286,7 @@ class JibunExportTabController(QtCore.QObject):
         return field_name, unknown_count
 
     def apply_owner_categorization(self):
-        layer = self.layer_combo.currentLayer()
+        layer = self._layer_or_api()
         if layer is None:
             self._warn("소유자 구분을 조회할 지적도 폴리곤 레이어를 선택하세요.")
             return None
@@ -1276,6 +1328,7 @@ class JibunExportTabController(QtCore.QObject):
             self._warn(f"'{pnu_field}' 필드에서 유효한 19자리 PNU를 찾지 못했습니다.")
             return None
 
+        self.owner_style_button.clearFocus()
         self.owner_style_button.setEnabled(False)
         self.progress.setValue(0)
         self.status.setStyleSheet("color: rgb(85, 93, 109);")
@@ -1535,7 +1588,7 @@ class JibunExportTabController(QtCore.QObject):
         return join_layer
 
     def apply_labels_to_source(self):
-        layer = self.layer_combo.currentLayer()
+        layer = self._layer_or_api()
         field_name = self.field_combo.currentField()
         if layer is None:
             self._warn("지적도 폴리곤 레이어를 선택하세요.")
@@ -1555,6 +1608,7 @@ class JibunExportTabController(QtCore.QObject):
         temporary_dxf_path = temporary_dxf.name
         temporary_dxf.close()
 
+        self.source_label_button.clearFocus()
         self.source_label_button.setEnabled(False)
         self.progress.setValue(0)
         self.status.setStyleSheet("color: rgb(85, 93, 109);")

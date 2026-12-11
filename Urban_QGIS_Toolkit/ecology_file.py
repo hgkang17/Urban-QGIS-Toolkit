@@ -34,7 +34,7 @@ ITEM_NAME = "생태자연도"
 ECOLOGY_FOLDER = "●생태자연도"
 GROUP_SUFFIX = "생태자연도"
 
-GRADE_FIELDS = ("eczmGr", "eczm_gr", "ECZM_GR", "eczm_grad", "GRADE")
+GRADE_FIELDS = ("eczmGr", "eczm_gr", "ECZM_GR", "eczm_grad", "GRADE", "생태자연도")
 
 ECOLOGY_LEGEND = (
     ("1", "1등급", (47, 152, 47)),
@@ -189,6 +189,60 @@ def fetch_city_boundary(codes, api_key, urlopen=None):
     return {"type": "FeatureCollection", "features": features}
 
 
+def valid_polygon(geometry):
+    from osgeo import ogr
+
+    if geometry is None or geometry.IsValid():
+        return geometry
+    fixed = None
+    try:
+        fixed = geometry.MakeValid()
+    except Exception:
+        fixed = None
+    if fixed is not None and ogr.GT_Flatten(fixed.GetGeometryType()) == ogr.wkbGeometryCollection:
+        polygons = ogr.Geometry(ogr.wkbMultiPolygon)
+        for index in range(fixed.GetGeometryCount()):
+            part = fixed.GetGeometryRef(index)
+            kind = ogr.GT_Flatten(part.GetGeometryType())
+            if kind == ogr.wkbPolygon:
+                polygons.AddGeometry(part)
+            elif kind == ogr.wkbMultiPolygon:
+                for sub in range(part.GetGeometryCount()):
+                    polygons.AddGeometry(part.GetGeometryRef(sub))
+        fixed = polygons
+    if fixed is None or fixed.IsEmpty() or not fixed.IsValid():
+        fixed = geometry.Buffer(0)
+    return fixed
+
+
+MERGED_LAYER_NAME = "생태자연도"
+
+
+def merge_sheet_files(paths, target):
+    from osgeo import gdal
+
+    newest = max(os.path.getmtime(path) for path in paths)
+    if os.path.isfile(target) and os.path.getmtime(target) >= newest:
+        return target
+    work = target + ".작업중.gpkg"
+    if os.path.exists(work):
+        os.remove(work)
+    gdal.UseExceptions()
+    for index, path in enumerate(paths):
+        options = gdal.VectorTranslateOptions(
+            format="GPKG",
+            layerName=MERGED_LAYER_NAME,
+            geometryType="PROMOTE_TO_MULTI",
+            accessMode=None if index == 0 else "append",
+        )
+        result = gdal.VectorTranslate(work, path, options=options)
+        if result is None:
+            raise RuntimeError(f"도엽을 합치지 못했습니다: {os.path.basename(path)}")
+        result = None
+    os.replace(work, target)
+    return target
+
+
 def clip_by_boundary(shp_path, output_folder, city, boundary_path):
     from osgeo import gdal, ogr, osr
 
@@ -214,12 +268,17 @@ def clip_by_boundary(shp_path, output_folder, city, boundary_path):
     if source is None:
         raise RuntimeError(f"SHP를 열 수 없습니다: {shp_path}")
     source_srs = source.GetLayer(0).GetSpatialRef()
+    definition = source.GetLayer(0).GetLayerDefn()
+    encoding = "UTF-8"
+    if any(len(definition.GetFieldDefn(i).GetName().encode("utf-8", "surrogatepass")) > 10 for i in range(definition.GetFieldCount())):
+        encoding = "CP949"
     source = None
     for srs in (boundary_srs, source_srs):
         if srs is not None:
             srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
     if source_srs is not None:
         union.Transform(osr.CoordinateTransformation(boundary_srs, source_srs))
+    union = valid_polygon(union)
 
     os.makedirs(output_folder, exist_ok=True)
     work_folder = os.path.join(output_folder, ".작업중")
@@ -233,7 +292,7 @@ def clip_by_boundary(shp_path, output_folder, city, boundary_path):
             format="ESRI Shapefile",
             spatFilter=[min_x, min_y, max_x, max_y],
             clipSrc=union.ExportToWkt(),
-            layerCreationOptions=["ENCODING=UTF-8"],
+            layerCreationOptions=[f"ENCODING={encoding}"],
         ),
     )
     if result is None:
@@ -363,12 +422,22 @@ class EcologyController(FarmForestController):
             return [boundary_job(jobs[0]["boundary_root"])]
         return []
 
+    def merge_parts(self, job, shp_paths):
+        stems = [os.path.splitext(os.path.basename(path))[0] for path in shp_paths]
+        whole = [path for path, stem in zip(shp_paths, stems) if stem.endswith(")")]
+        if whole:
+            return whole[:1]
+        match = re.match(r"^(.*?\(\d[\d.]*\))", stems[0])
+        stem = match.group(1) if match else stems[0]
+        folder = os.path.commonpath([os.path.dirname(path) for path in shp_paths])
+        return [merge_sheet_files(shp_paths, os.path.join(folder, stem + ".gpkg"))]
+
     def _cut_city(self, job, shp_paths):
         boundary_path = os.path.join(job["city_folder"], f"{job['city']} 경계.gpkg")
         if not os.path.isfile(boundary_path):
             zip_path = find_boundary_zip(job["boundary_root"])
             if zip_path is None:
-                raise RuntimeError("시군구 경계 자료(법정구역정보)가 없습니다. [신규 다운로드]로 받아 주세요.")
+                raise RuntimeError("시군구 경계 자료(법정구역정보)가 없습니다. [다운로드·불러오기]로 받아 주세요.")
             self._set_status(f"{job['city']} 경계 만드는 중(법정구역정보)...")
             theme.run_without_freezing(build_city_boundary, zip_path, job["city_codes"], boundary_path)
         clipped = []
@@ -388,6 +457,11 @@ class EcologyController(FarmForestController):
         if button is not None:
             button.clicked.connect(self.check_notice)
         self.province_combo.currentIndexChanged.connect(self._reset_notice)
+        if self.crs_combo is not None:
+            self.crs_combo.clear()
+            self.crs_combo.addItem("5186", "5186")
+            self.crs_combo.setItemData(0, "GRS80 중부원점 (EPSG:5186)", QtCore.Qt.ItemDataRole.ToolTipRole)
+            self.crs_combo.setEnabled(False)
         self._bind_source()
         self._bind_settings_key()
 
@@ -417,10 +491,11 @@ class EcologyController(FarmForestController):
     def _on_source_changed(self, *_args):
         QgsSettings().setValue(SETTINGS + "eco_source", self.source())
         self._apply_source_ui()
+        self.refresh_action()
         if self.source() == SOURCE_ECOBANK:
-            self._set_status("에코뱅크 API: 시군을 고르고 [신규 다운로드]를 누르세요(설정 탭 공공데이터포털 인증키 필요).")
+            self._set_status("에코뱅크 API: 시군을 고르고 [다운로드·불러오기]를 누르세요(설정 탭 공공데이터포털 인증키 필요).")
         else:
-            self._set_status("시도·시군을 고르고 [신규 다운로드]를 누르세요.")
+            self._set_status("시도·시군을 고르고 [다운로드·불러오기]를 누르세요.")
 
     def _apply_source_ui(self):
         api = self.source() == SOURCE_ECOBANK
@@ -436,6 +511,8 @@ class EcologyController(FarmForestController):
 
     def _set_busy(self, busy):
         super()._set_busy(busy)
+        if self.crs_combo is not None:
+            self.crs_combo.setEnabled(False)
         if self.source_combo is not None:
             self.source_combo.setEnabled(not busy)
         if not busy:
@@ -471,11 +548,25 @@ class EcologyController(FarmForestController):
         edit = getattr(self.dock_widget, "input_datagokr_key", None)
         return ecobank_api.normalize_key(edit.text() if edit is not None else "")
 
-    def start_download(self):
+    def start_download(self, only_missing=False):
         if self.source() == SOURCE_ECOBANK:
             self._start_api()
             return
-        super().start_download()
+        super().start_download(only_missing)
+
+    def local_state(self):
+        if self.source() != SOURCE_ECOBANK:
+            return super().local_state()
+        notes = list(self._notes)
+        try:
+            request, _problem = self._api_request()
+            if request is None:
+                return "none"
+            return "all" if latest_api_file(request["folder"], request["region"]) else "none"
+        except Exception:
+            return "none"
+        finally:
+            self._notes = notes
 
     def load_local(self):
         if self.source() == SOURCE_ECOBANK:
@@ -622,7 +713,7 @@ class EcologyController(FarmForestController):
             return
         found = latest_api_file(request["folder"], request["region"])
         if found is None:
-            self._set_status(f"폴더에 에코뱅크로 받은 {request['label']} 생태자연도가 없습니다. [신규 다운로드]로 받으세요.",
+            self._set_status(f"폴더에 에코뱅크로 받은 {request['label']} 생태자연도가 없습니다. [다운로드·불러오기]로 받으세요.",
                              self.COLOR_WARN)
             return
         loaded = self._load_api_file(found[0], request)

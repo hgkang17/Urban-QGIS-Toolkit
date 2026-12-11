@@ -10,6 +10,7 @@ from qgis.PyQt.QtGui import QColor
 
 from qgis.PyQt.QtWidgets import QMessageBox
 from qgis.PyQt.QtCore import QVariant
+from qgis.PyQt.QtCore import Qt
 from qgis.core import (
     QgsField, QgsSymbol, QgsApplication,
     QgsCategorizedSymbolRenderer, QgsRendererCategory
@@ -46,6 +47,13 @@ CODE_MAP = {
 }
 
 MNUM_FIELD = "MNUM"
+
+OUTLINE_ONLY_COLORS = {
+    "UIA100": (215, 60, 50),
+    "UIA200": (250, 175, 40),
+    "UIB100": (250, 175, 40),
+}
+OUTLINE_ONLY_PREFIXES = ("UIA", "UIB")
 
 
 def _apply_source_encoding(layer):
@@ -196,7 +204,17 @@ def apply_mnum_symbol_to_layer(
 
         code_prefix = str(val).strip()[:3] if val else ""
 
-        if val == "" or code_prefix in STYLES_RANDOM:
+        if code_prefix in OUTLINE_ONLY_PREFIXES:
+            from qgis.core import QgsSimpleFillSymbolLayer
+
+            red, green, blue = OUTLINE_ONLY_COLORS.get(str(val)[:6], (130, 130, 130))
+            s_layer = QgsSimpleFillSymbolLayer()
+            s_layer.setBrushStyle(Qt.BrushStyle.NoBrush)
+            s_layer.setStrokeColor(QColor(red, green, blue))
+            s_layer.setStrokeWidth(0.5)
+            symbol.appendSymbolLayer(s_layer)
+
+        elif val == "" or code_prefix in STYLES_RANDOM:
             random_color = QColor.fromHsv(
                 random.randint(0, 359),
                 random.randint(130, 190),

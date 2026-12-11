@@ -396,6 +396,42 @@ API</string>
              </widget>
             </item>
             <item row="2" column="2">
+             <widget class="QPushButton" name="btn_tab_zone_report">
+              <property name="minimumSize">
+               <size>
+                <width>0</width>
+                <height>34</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>16777215</width>
+                <height>34</height>
+               </size>
+              </property>
+              <property name="font">
+               <font>
+                <family>Noto Sans KR Medium</family>
+                <weight>50</weight>
+                <bold>false</bold>
+               </font>
+              </property>
+              <property name="toolTip">
+               <string>구역계만 고르면 지목·소유자·표고경사·농지산지·생태자연도를 VWorld 자료로 자동 분석합니다.</string>
+              </property>
+              <property name="text">
+               <string>종합
+분석</string>
+              </property>
+              <property name="checkable">
+               <bool>true</bool>
+              </property>
+              <property name="autoExclusive">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+            <item row="2" column="3">
              <widget class="QPushButton" name="btn_tab_settings">
               <property name="minimumSize">
                <size>
@@ -872,62 +908,128 @@ QPushButton:pressed {
                 </widget>
                </item>
                <item row="3" column="0">
-                <widget class="QPushButton" name="btn_city_zoom">
-                 <property name="sizePolicy">
-                  <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
-                   <horstretch>0</horstretch>
-                   <verstretch>0</verstretch>
-                  </sizepolicy>
+                <layout class="QVBoxLayout" name="verticalLayout_city_zoom">
+                 <property name="spacing">
+                  <number>3</number>
                  </property>
-                 <property name="minimumSize">
-                  <size>
-                   <width>0</width>
-                   <height>0</height>
-                  </size>
-                 </property>
-                 <property name="maximumSize">
-                  <size>
-                   <width>10000</width>
-                   <height>10000</height>
-                  </size>
-                 </property>
-                 <property name="font">
-                  <font>
-                   <family>Noto Sans KR Medium</family>
-                   <pointsize>9</pointsize>
-                   <weight>50</weight>
-                   <bold>false</bold>
-                  </font>
-                 </property>
-                 <property name="styleSheet">
-                  <string notr="true">/* 1. 기본 상태 */
-QPushButton {
-    color: rgb(255, 255, 255);
-    background-color:  rgb(42,120,214);
-    border: 1px solid rgb(255, 255, 255);
-    border-radius: 10px;
-    padding: 1px 1px;                    /*여백*/
-}
-
-/* 2. 마우스를 올렸을 때 (Hover) */
-QPushButton:hover {
-    background-color: rgb(109, 167, 242,0.8); /* 원래 색상보다 약간 밝게 */
-}
-
-/* 3. 버튼을 클릭했을 때 (Pressed) - 애니메이션 효과 대체 */
-QPushButton:pressed {
-    background-color: rgb(160, 196, 242);  /* 원래 색상보다 어둡게 해서 눌린 느낌 전달 */
-    border: 2px solid rgb(50, 50, 50);  /* 테두리를 두껍게 하거나 선 색상을 어둡게 */
-    padding-left: 3px;                    /* 텍스트가 미세하게 움직이는 효과 (선택사항) */
-    padding-top: 3px;
-}
-</string>
-                 </property>
-                 <property name="text">
-                  <string>시군
-확대</string>
-                 </property>
-                </widget>
+                 <item>
+                  <widget class="QPushButton" name="btn_city_zoom">
+                   <property name="sizePolicy">
+                    <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+                     <horstretch>0</horstretch>
+                     <verstretch>0</verstretch>
+                    </sizepolicy>
+                   </property>
+                   <property name="minimumSize">
+                    <size>
+                     <width>0</width>
+                     <height>0</height>
+                    </size>
+                   </property>
+                   <property name="maximumSize">
+                    <size>
+                     <width>10000</width>
+                     <height>10000</height>
+                    </size>
+                   </property>
+                   <property name="font">
+                    <font>
+                     <family>Noto Sans KR Medium</family>
+                     <pointsize>9</pointsize>
+                     <weight>50</weight>
+                     <bold>false</bold>
+                    </font>
+                   </property>
+                   <property name="styleSheet">
+                    <string notr="true">/* 1. 기본 상태 */
+  QPushButton {
+      color: rgb(255, 255, 255);
+      background-color:  rgb(42,120,214);
+      border: 1px solid rgb(255, 255, 255);
+      border-radius: 10px;
+      padding: 1px 1px;                    /*여백*/
+  }
+  
+  /* 2. 마우스를 올렸을 때 (Hover) */
+  QPushButton:hover {
+      background-color: rgb(109, 167, 242,0.8); /* 원래 색상보다 약간 밝게 */
+  }
+  
+  /* 3. 버튼을 클릭했을 때 (Pressed) - 애니메이션 효과 대체 */
+  QPushButton:pressed {
+      background-color: rgb(160, 196, 242);  /* 원래 색상보다 어둡게 해서 눌린 느낌 전달 */
+      border: 2px solid rgb(50, 50, 50);  /* 테두리를 두껍게 하거나 선 색상을 어둡게 */
+      padding-left: 3px;                    /* 텍스트가 미세하게 움직이는 효과 (선택사항) */
+      padding-top: 3px;
+  }
+  </string>
+                   </property>
+                   <property name="text">
+                    <string>시군 확대</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QPushButton" name="btn_new_polygon">
+                   <property name="sizePolicy">
+                    <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+                     <horstretch>0</horstretch>
+                     <verstretch>0</verstretch>
+                    </sizepolicy>
+                   </property>
+                   <property name="minimumSize">
+                    <size>
+                     <width>0</width>
+                     <height>0</height>
+                    </size>
+                   </property>
+                   <property name="maximumSize">
+                    <size>
+                     <width>10000</width>
+                     <height>10000</height>
+                    </size>
+                   </property>
+                   <property name="toolTip">
+                    <string>빈 폴리곤 레이어(GeoPackage)를 만들고 바로 그리기 도구를 켭니다. 저장: 기본 저장 폴더\●새레이어</string>
+                   </property>
+                   <property name="font">
+                    <font>
+                     <family>Noto Sans KR Medium</family>
+                     <pointsize>9</pointsize>
+                     <weight>50</weight>
+                     <bold>false</bold>
+                    </font>
+                   </property>
+                   <property name="styleSheet">
+                    <string notr="true">/* 1. 기본 상태 */
+  QPushButton {
+      color: rgb(255, 255, 255);
+      background-color:  rgb(42,120,214);
+      border: 1px solid rgb(255, 255, 255);
+      border-radius: 10px;
+      padding: 1px 1px;                    /*여백*/
+  }
+  
+  /* 2. 마우스를 올렸을 때 (Hover) */
+  QPushButton:hover {
+      background-color: rgb(109, 167, 242,0.8); /* 원래 색상보다 약간 밝게 */
+  }
+  
+  /* 3. 버튼을 클릭했을 때 (Pressed) - 애니메이션 효과 대체 */
+  QPushButton:pressed {
+      background-color: rgb(160, 196, 242);  /* 원래 색상보다 어둡게 해서 눌린 느낌 전달 */
+      border: 2px solid rgb(50, 50, 50);  /* 테두리를 두껍게 하거나 선 색상을 어둡게 */
+      padding-left: 3px;                    /* 텍스트가 미세하게 움직이는 효과 (선택사항) */
+      padding-top: 3px;
+  }
+  </string>
+                   </property>
+                   <property name="text">
+                    <string>폴리곤 생성</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
                </item>
                <item row="3" column="1">
                 <widget class="QPushButton" name="btn_select_layer_up">
@@ -3320,12 +3422,42 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        <number>0</number>
                       </property>
                       <property name="horizontalSpacing">
-                       <number>3</number>
+                       <number>6</number>
                       </property>
                       <property name="verticalSpacing">
                        <number>2</number>
                       </property>
                          <item row="0" column="0">
+                          <widget class="QLabel" name="label_jibun_province">
+                           <property name="text">
+                            <string>시도</string>
+                           </property>
+                           <property name="k_role" stdset="0">
+                            <string>sub</string>
+                           </property>
+                          </widget>
+                         </item>
+                         <item row="0" column="1">
+                          <widget class="QLabel" name="label_jibun_district">
+                           <property name="text">
+                            <string>시군구</string>
+                           </property>
+                           <property name="k_role" stdset="0">
+                            <string>sub</string>
+                           </property>
+                          </widget>
+                         </item>
+                         <item row="0" column="2">
+                          <widget class="QLabel" name="label_jibun_crs">
+                           <property name="text">
+                            <string>좌표계</string>
+                           </property>
+                           <property name="k_role" stdset="0">
+                            <string>sub</string>
+                           </property>
+                          </widget>
+                         </item>
+                         <item row="1" column="0">
                           <widget class="QComboBox" name="combo_jibun_province">
                            <property name="toolTip">
                             <string>시도</string>
@@ -3334,11 +3466,11 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                             <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
                            </property>
                            <property name="minimumContentsLength">
-                            <number>3</number>
+                            <number>4</number>
                            </property>
                           </widget>
                          </item>
-                         <item row="0" column="1">
+                         <item row="1" column="1">
                           <widget class="QComboBox" name="combo_jibun_district">
                            <property name="toolTip">
                             <string>시군구(연속지적도는 구 단위 파일)</string>
@@ -3351,7 +3483,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                            </property>
                           </widget>
                          </item>
-                         <item row="0" column="2">
+                         <item row="1" column="2">
                           <widget class="QComboBox" name="combo_jibun_crs">
                            <property name="toolTip">
                             <string>좌표계</string>
@@ -3360,11 +3492,11 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                             <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
                            </property>
                            <property name="minimumContentsLength">
-                            <number>3</number>
+                            <number>4</number>
                            </property>
                           </widget>
                          </item>
-                         <item row="1" column="0" colspan="3">
+                         <item row="2" column="0" colspan="3">
                           <widget class="QLabel" name="label_jibun_download_root">
                            <property name="text">
                             <string>저장 폴더</string>
@@ -3374,7 +3506,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                            </property>
                           </widget>
                          </item>
-                         <item row="2" column="0" colspan="3">
+                         <item row="3" column="0" colspan="3">
                           <layout class="QHBoxLayout" name="horizontalLayout_jibun_download_root">
                            <property name="spacing">
                             <number>3</number>
@@ -3410,7 +3542,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                            </item>
                           </layout>
                          </item>
-                         <item row="3" column="0" colspan="3">
+                         <item row="4" column="0" colspan="3">
                           <layout class="QHBoxLayout" name="horizontalLayout_jibun_actions_top">
                            <property name="spacing">
                             <number>6</number>
@@ -3474,8 +3606,8 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                            </item>
                           </layout>
                          </item>
-                         <item row="4" column="0" colspan="3">
-                          <layout class="QHBoxLayout" name="horizontalLayout_jibun_download_buttons" stretch="1,1">
+                         <item row="5" column="0" colspan="3">
+                          <layout class="QHBoxLayout" name="horizontalLayout_jibun_download_buttons" stretch="1">
                            <property name="spacing">
                             <number>6</number>
                            </property>
@@ -3503,30 +3635,10 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                               <string>고른 시군구의 VWorld 연속지적도 SHP를 받습니다(새 기준일만, 같은 기준일이면 받지 않음). '받은 뒤 바로 불러오기'가 켜져 있으면 불러와 위 지적도 레이어로 바로 선택합니다. 저장 위치는 '저장 폴더\●시도 연속지적도' 폴더입니다. 설정 탭에서 브이월드 로그인이 필요합니다.</string>
                              </property>
                              <property name="text">
-                              <string>신규 다운로드</string>
+                              <string>다운로드·불러오기</string>
                              </property>
                              <property name="k_role" stdset="0">
                               <string>primary</string>
-                             </property>
-                            </widget>
-                           </item>
-                           <item>
-                            <widget class="QPushButton" name="btn_jibun_load_local">
-                             <property name="minimumSize">
-                              <size>
-                               <width>0</width>
-                               <height>40</height>
-                              </size>
-                             </property>
-                             <property name="toolTip">
-                              <string>다운로드 없이 폴더에 받아 둔 이 시군구 연속지적도(가장 최근 기준일)를 불러와 지적도 레이어로 선택합니다(다른 프로젝트 폴더에 받아 둔 것도 찾아 줌).</string>
-                             </property>
-                             <property name="text">
-                              <string>기존 다운로드
-파일 불러오기</string>
-                             </property>
-                             <property name="k_role" stdset="0">
-                              <string>secondary</string>
                              </property>
                             </widget>
                            </item>
@@ -3663,28 +3775,6 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                           </property>
                           <property name="toolTip">
                            <string>지적도 레이어 자동감지: 이름에 지적도·지적·연속지적도·CONT_LDREG가 들어간 폴리곤 레이어를 누를 때마다 레이어 목록 위에서부터 차례로 선택합니다.</string>
-                          </property>
-                         </widget>
-                        </item>
-                        <item>
-                         <widget class="QPushButton" name="btn_jibun_load_cadastral">
-                          <property name="minimumSize">
-                           <size>
-                            <width>30</width>
-                            <height>0</height>
-                           </size>
-                          </property>
-                          <property name="maximumSize">
-                           <size>
-                            <width>30</width>
-                            <height>16777215</height>
-                           </size>
-                          </property>
-                          <property name="toolTip">
-                           <string>VWorld 연속지적도 불러오기(현재 지도 화면 범위). Vworld API 호출 탭의 2D데이터 '연속지적도'와 같습니다. 현재 지도 화면 범위만 불러오고, 불러온 레이어를 아래 지적도 레이어로 바로 선택합니다.</string>
-                          </property>
-                          <property name="text">
-                           <string />
                           </property>
                          </widget>
                         </item>
@@ -5020,15 +5110,7 @@ QComboBox:disabled {
     color: rgb(150, 155, 165);
 }
 /* 묶음 안쪽 칸 이름(TIN 픽셀·분류 간격): 작은 회색 글씨 */
-QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-size: 8pt; }
-/* 레이어 좌표계 값: 옆 결과 좌표계 콤보와 같은 상자 모양(읽기 전용이라 화살표 없음) */
-QLabel#label_elevation_current_crs {
-    background-color: rgb(245, 249, 255);
-    border: 1px solid rgb(141, 180, 232);
-    border-radius: 4px;
-    padding: 2px 4px;
-    color: rgb(45, 52, 66);
-}</string>
+QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-size: 8pt; }</string>
                </property>
                <layout class="QVBoxLayout" name="verticalLayout_elevation_contents">
                 <property name="spacing">
@@ -5076,28 +5158,100 @@ QLabel#label_elevation_current_crs {
                    <property name="rowWrapPolicy">
                     <enum>QFormLayout::WrapAllRows</enum>
                    </property>
-                   <item row="0" column="0">
-                    <widget class="QLabel" name="label_elevation_contour_layer">
-                     <property name="text">
-                      <string>등고선 레이어</string>
-                     </property>
-                     <property name="k_role" stdset="0">
-                      <string>sub</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item row="0" column="1">
-                    <widget class="QgsMapLayerComboBox" name="combo_elevation_contour_layer">
-                     <property name="toolTip">
-                      <string>이미 가진 등고선(선) 레이어로 분석합니다. 비워 두면 위 시도·시군구의 VWorld 수치지형도를 자동으로 내려받습니다.</string>
-                     </property>
-                     <property name="sizeAdjustPolicy">
-                      <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
-                     </property>
-                     <property name="minimumContentsLength">
+                   <item row="0" column="0" colspan="2">
+                    <layout class="QGridLayout" name="gridLayout_elevation_region" columnstretch="1,1,0">
+                     <property name="horizontalSpacing">
                       <number>6</number>
                      </property>
-                    </widget>
+                     <property name="verticalSpacing">
+                      <number>2</number>
+                     </property>
+                     <item row="0" column="0">
+                      <widget class="QLabel" name="label_elevation_province">
+                       <property name="text">
+                        <string>시도</string>
+                       </property>
+                       <property name="k_role" stdset="0">
+                        <string>sub</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item row="0" column="1">
+                      <widget class="QLabel" name="label_elevation_district">
+                       <property name="text">
+                        <string>시군구</string>
+                       </property>
+                       <property name="k_role" stdset="0">
+                        <string>sub</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item row="0" column="2">
+                      <widget class="QLabel" name="label_elevation_crs">
+                       <property name="text">
+                        <string>좌표계</string>
+                       </property>
+                       <property name="k_role" stdset="0">
+                        <string>sub</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item row="1" column="0">
+                      <widget class="QComboBox" name="combo_elevation_province">
+                       <property name="sizeAdjustPolicy">
+                        <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
+                       </property>
+                       <property name="minimumContentsLength">
+                        <number>4</number>
+                       </property>
+                      </widget>
+                     </item>
+                     <item row="1" column="1">
+                      <widget class="QComboBox" name="combo_elevation_district">
+                       <property name="editable">
+                        <bool>true</bool>
+                       </property>
+                       <property name="insertPolicy">
+                        <enum>QComboBox::NoInsert</enum>
+                       </property>
+                       <property name="sizeAdjustPolicy">
+                        <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
+                       </property>
+                       <property name="minimumContentsLength">
+                        <number>4</number>
+                       </property>
+                      </widget>
+                     </item>
+                     <item row="1" column="2">
+                      <widget class="QComboBox" name="combo_elevation_crs">
+                       <property name="enabled">
+                        <bool>false</bool>
+                       </property>
+                       <property name="toolTip">
+                        <string>VWorld 연속수치지형도 등고선이 제공되는 좌표계(EPSG:5186 GRS80 중부원점)로 고정입니다. 실제 처리는 받은 SHP의 .prj를 따릅니다.</string>
+                       </property>
+                       <property name="sizeAdjustPolicy">
+                        <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
+                       </property>
+                       <property name="minimumContentsLength">
+                        <number>4</number>
+                       </property>
+                      </widget>
+                     </item>
+                     <item row="2" column="0" colspan="3">
+                      <widget class="QCheckBox" name="cb_elevation_clip_boundary">
+                       <property name="toolTip">
+                        <string>분석 범위: 고른 시군구의 경계(VWorld 공간정보 다운로드 '법정구역정보')로 결과를 자릅니다. 처음 한 번 전국 자료(약 120MB)를 받습니다.</string>
+                       </property>
+                       <property name="text">
+                        <string>시군 경계로 자르기</string>
+                       </property>
+                       <property name="checked">
+                        <bool>false</bool>
+                       </property>
+                      </widget>
+                     </item>
+                    </layout>
                    </item>
                    <item row="1" column="0" colspan="2">
                     <spacer name="verticalSpacer_elevation_gap_2">
@@ -5115,119 +5269,165 @@ QLabel#label_elevation_current_crs {
                      </property>
                     </spacer>
                    </item>
-                   <item row="2" column="0">
-                    <widget class="QLabel" name="label_elevation_contour_field">
-                     <property name="text">
-                      <string>등고 필드</string>
-                     </property>
-                     <property name="k_role" stdset="0">
-                      <string>sub</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item row="2" column="1">
-                    <widget class="QgsFieldComboBox" name="combo_elevation_contour_field">
-                     <property name="toolTip">
-                      <string>등고선의 표고(높이) 숫자 필드입니다. 레이어를 고르면 CONT·ELEV·표고 등의 이름으로 자동 선택됩니다.</string>
-                     </property>
-                     <property name="sizeAdjustPolicy">
-                      <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
-                     </property>
-                     <property name="minimumContentsLength">
-                      <number>6</number>
-                     </property>
-                    </widget>
-                   </item>
-                   <item row="3" column="0" colspan="2">
-                    <spacer name="verticalSpacer_elevation_gap_3">
-                     <property name="orientation">
-                      <enum>Qt::Vertical</enum>
-                     </property>
-                     <property name="sizeType">
-                      <enum>QSizePolicy::Fixed</enum>
-                     </property>
-                     <property name="sizeHint" stdset="0">
-                      <size>
-                       <width>0</width>
-                       <height>8</height>
-                      </size>
-                     </property>
-                    </spacer>
-                   </item>
-                   <item row="4" column="0" colspan="2">
-                    <layout class="QGridLayout" name="gridLayout_elevation_region" columnstretch="1,1">
+                   <item row="2" column="0" colspan="2">
+                    <layout class="QGridLayout" name="gridLayout_elevation_crs" columnstretch="1,1">
                      <property name="horizontalSpacing">
                       <number>6</number>
                      </property>
                      <property name="verticalSpacing">
                       <number>2</number>
                      </property>
-                     <item row="0" column="0" colspan="2">
-                      <layout class="QHBoxLayout" name="horizontalLayout_elevation_location_head">
-                       <property name="spacing">
-                        <number>6</number>
-                       </property>
+                     <item row="3" column="0" colspan="2">
+                      <layout class="QHBoxLayout" name="horizontalLayout_elevation_range">
+                       <property name="spacing"><number>8</number></property>
                        <item>
-                        <widget class="QLabel" name="label_elevation_location">
-                         <property name="text">
-                          <string>지역</string>
-                         </property>
-                         <property name="k_role" stdset="0">
-                          <string>sub</string>
-                         </property>
+                        <widget class="QLabel" name="label_elevation_range">
+                         <property name="text"><string>분석 범위</string></property>
+                         <property name="k_role" stdset="0"><string>sub</string></property>
                         </widget>
                        </item>
                        <item>
-                        <spacer name="horizontalSpacer_elevation_location_head">
-                         <property name="orientation">
-                          <enum>Qt::Horizontal</enum>
-                         </property>
-                         <property name="sizeHint" stdset="0">
-                          <size>
-                           <width>0</width>
-                           <height>0</height>
-                          </size>
-                         </property>
+                        <widget class="QRadioButton" name="rb_elevation_range_zone">
+                         <property name="toolTip"><string>아래 구역계 레이어에 걸치는 받아 둔 도엽만으로 분석합니다([수치지형도] 탭에서 구역계로 받은 도곽).</string></property>
+                         <property name="text"><string>구역계 레이어</string></property>
+                         <property name="checked"><bool>true</bool></property>
+                        </widget>
+                       </item>
+                       <item>
+                        <widget class="QRadioButton" name="rb_elevation_range_district">
+                         <property name="toolTip"><string>위 시도·시군구 경계에 걸치는 받아 둔 도엽으로 분석합니다.</string></property>
+                         <property name="text"><string>시군구</string></property>
+                        </widget>
+                       </item>
+                       <item>
+                        <spacer name="horizontalSpacer_elevation_range">
+                         <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                         <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
                         </spacer>
-                       </item>
-                       <item>
-                        <widget class="QCheckBox" name="cb_elevation_clip_boundary">
-                         <property name="toolTip">
-                          <string>분석 범위: 고른 시군구의 경계(VWorld 공간정보 다운로드 '법정구역정보')로 결과를 자릅니다. 처음 한 번 전국 자료(약 120MB)를 받습니다.</string>
-                         </property>
-                         <property name="text">
-                          <string>시군 경계로 자르기</string>
-                         </property>
-                         <property name="checked">
-                          <bool>false</bool>
-                         </property>
-                        </widget>
                        </item>
                       </layout>
                      </item>
-                     <item row="1" column="0">
-                      <widget class="QComboBox" name="combo_elevation_province">
+                     <item row="4" column="0" colspan="2">
+                      <widget class="QgsMapLayerComboBox" name="combo_elevation_zone_layer">
+                       <property name="toolTip"><string>분석할 구역계(면) 레이어입니다. 선택한 도형이 있으면 그 도형만 씁니다. 처음에는 [수치지형도] 탭에서 고른 구역계 레이어를 가져옵니다.</string></property>
+                       <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+                       <property name="minimumContentsLength"><number>4</number></property>
+                      </widget>
+                     </item>
+                     <item row="0" column="0" colspan="2">
+                      <widget class="QLabel" name="label_elevation_source">
+                       <property name="text">
+                        <string>자료 선택</string>
+                       </property>
+                       <property name="k_role" stdset="0">
+                        <string>sub</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item row="1" column="0" colspan="2">
+                      <widget class="QComboBox" name="combo_elevation_source">
+                       <property name="toolTip">
+                        <string>VWorld 공간정보 다운로드: 시군구 수치지형도(SHP)를 받아 분석(로그인 필요)&#10;국토지리정보원 수치지형도: [수치지형도] 탭에서 받아 둔 도엽(DXF)의 등고선으로 분석&#10;SHP 파일 선택: 아래에서 고른 선 레이어로 분석</string>
+                       </property>
                        <property name="sizeAdjustPolicy">
                         <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
                        </property>
                        <property name="minimumContentsLength">
-                        <number>4</number>
+                        <number>6</number>
                        </property>
                       </widget>
                      </item>
-                     <item row="1" column="1">
-                      <layout class="QHBoxLayout" name="horizontalLayout_elevation_location" stretch="1,0">
+                     <item row="5" column="0">
+                      <widget class="QLabel" name="label_elevation_contour_layer">
+                       <property name="text">
+                        <string>등고선 레이어</string>
+                       </property>
+                       <property name="k_role" stdset="0">
+                        <string>sub</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item row="6" column="0">
+                      <widget class="QgsMapLayerComboBox" name="combo_elevation_contour_layer">
+                       <property name="toolTip">
+                        <string>자료 선택이 'SHP 파일 선택'일 때 분석할 등고선(선) 레이어입니다.</string>
+                       </property>
+                       <property name="sizeAdjustPolicy">
+                        <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
+                       </property>
+                       <property name="minimumContentsLength">
+                        <number>6</number>
+                       </property>
+                      </widget>
+                     </item>
+                     <item row="2" column="0" colspan="2">
+                      <spacer name="verticalSpacer_elevation_gap_3">
+                       <property name="orientation">
+                        <enum>Qt::Vertical</enum>
+                       </property>
+                       <property name="sizeType">
+                        <enum>QSizePolicy::Fixed</enum>
+                       </property>
+                       <property name="sizeHint" stdset="0">
+                        <size>
+                         <width>0</width>
+                         <height>6</height>
+                        </size>
+                       </property>
+                      </spacer>
+                     </item>
+                     <item row="5" column="1">
+                      <widget class="QLabel" name="label_elevation_contour_field">
+                       <property name="text">
+                        <string>등고 필드</string>
+                       </property>
+                       <property name="k_role" stdset="0">
+                        <string>sub</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item row="8" column="0" colspan="2">
+                      <widget class="QLabel" name="label_elevation_output_crs">
+                       <property name="text">
+                        <string>결과 좌표계</string>
+                       </property>
+                       <property name="k_role" stdset="0">
+                        <string>sub</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item row="6" column="1">
+                      <widget class="QgsFieldComboBox" name="combo_elevation_contour_field">
+                       <property name="toolTip">
+                        <string>등고선의 표고(높이) 숫자 필드입니다. 레이어를 고르면 CONT·ELEV·표고 등의 이름으로 자동 선택됩니다.</string>
+                       </property>
+                       <property name="sizeAdjustPolicy">
+                        <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
+                       </property>
+                       <property name="minimumContentsLength">
+                        <number>6</number>
+                       </property>
+                      </widget>
+                     </item>
+                     <item row="9" column="0" colspan="2">
+                      <layout class="QHBoxLayout" name="horizontalLayout_elevation_output_crs" stretch="1,0">
                        <property name="spacing">
                         <number>4</number>
                        </property>
+                       <property name="leftMargin">
+                        <number>0</number>
+                       </property>
+                       <property name="topMargin">
+                        <number>0</number>
+                       </property>
+                       <property name="rightMargin">
+                        <number>0</number>
+                       </property>
+                       <property name="bottomMargin">
+                        <number>0</number>
+                       </property>
                        <item>
-                        <widget class="QComboBox" name="combo_elevation_district">
-                         <property name="editable">
-                          <bool>true</bool>
-                         </property>
-                         <property name="insertPolicy">
-                          <enum>QComboBox::NoInsert</enum>
-                         </property>
+                        <widget class="QComboBox" name="combo_elevation_output_crs">
                          <property name="sizeAdjustPolicy">
                           <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
                          </property>
@@ -5237,135 +5437,48 @@ QLabel#label_elevation_current_crs {
                         </widget>
                        </item>
                        <item>
-                        <widget class="QPushButton" name="btn_elevation_center_location">
-                         <property name="maximumSize">
-                          <size>
-                           <width>30</width>
-                           <height>16777215</height>
-                          </size>
-                         </property>
+                        <widget class="QPushButton" name="btn_elevation_select_crs">
                          <property name="minimumSize">
                           <size>
                            <width>30</width>
                            <height>0</height>
                           </size>
                          </property>
+                         <property name="maximumSize">
+                          <size>
+                           <width>30</width>
+                           <height>16777215</height>
+                          </size>
+                         </property>
                          <property name="toolTip">
-                          <string>화면 중심 위치: 현재 QGIS 지도 화면 정중앙의 시도·시군구를 자동으로 고릅니다.</string>
+                          <string>QGIS 좌표계 목록에서 결과 좌표계를 선택합니다.</string>
                          </property>
                          <property name="text">
-                          <string />
+                          <string/>
                          </property>
                         </widget>
                        </item>
                       </layout>
                      </item>
-                     <item row="2" column="0" colspan="2">
-                      <layout class="QGridLayout" name="gridLayout_elevation_crs" columnstretch="1,1">
-                       <property name="bottomMargin">
-                        <number>0</number>
+                     <item row="7" column="0" colspan="2">
+                      <spacer name="verticalSpacer_elevation_gap_crs">
+                       <property name="orientation">
+                        <enum>Qt::Vertical</enum>
                        </property>
-                       <property name="rightMargin">
-                        <number>0</number>
+                       <property name="sizeType">
+                        <enum>QSizePolicy::Fixed</enum>
                        </property>
-                       <property name="topMargin">
-                        <number>10</number>
+                       <property name="sizeHint" stdset="0">
+                        <size>
+                         <width>0</width>
+                         <height>6</height>
+                        </size>
                        </property>
-                       <property name="leftMargin">
-                        <number>0</number>
-                       </property>
-                       <property name="horizontalSpacing">
-                        <number>6</number>
-                       </property>
-                       <property name="verticalSpacing">
-                        <number>2</number>
-                       </property>
-                       <item row="0" column="0">
-                        <widget class="QLabel" name="label_elevation_current_crs_title">
-                         <property name="text">
-                          <string>레이어 좌표계</string>
-                         </property>
-                         <property name="k_role" stdset="0">
-                          <string>sub</string>
-                         </property>
-                        </widget>
-                       </item>
-                       <item row="0" column="1">
-                        <widget class="QLabel" name="label_elevation_output_crs">
-                         <property name="text">
-                          <string>결과 좌표계</string>
-                         </property>
-                         <property name="k_role" stdset="0">
-                          <string>sub</string>
-                         </property>
-                        </widget>
-                       </item>
-                       <item row="1" column="0">
-                        <widget class="QLabel" name="label_elevation_current_crs">
-                         <property name="toolTip">
-                          <string>위에서 고른 등고선 레이어의 좌표계입니다. 레이어를 고르지 않으면 VWorld 수치지형도를 내려받은 뒤 각 SHP의 .prj 좌표계를 따릅니다.</string>
-                         </property>
-                         <property name="textInteractionFlags">
-                          <set>Qt::TextSelectableByMouse</set>
-                         </property>
-                        </widget>
-                       </item>
-                       <item row="1" column="1">
-                       <layout class="QHBoxLayout" name="horizontalLayout_elevation_output_crs" stretch="1,0">
-                        <property name="spacing">
-                         <number>4</number>
-                        </property>
-                        <property name="leftMargin">
-                         <number>0</number>
-                        </property>
-                        <property name="topMargin">
-                         <number>0</number>
-                        </property>
-                        <property name="rightMargin">
-                         <number>0</number>
-                        </property>
-                        <property name="bottomMargin">
-                         <number>0</number>
-                        </property>
-                        <item>
-                         <widget class="QComboBox" name="combo_elevation_output_crs">
-                          <property name="sizeAdjustPolicy">
-                           <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
-                          </property>
-                          <property name="minimumContentsLength">
-                           <number>4</number>
-                          </property>
-                         </widget>
-                        </item>
-                        <item>
-                         <widget class="QPushButton" name="btn_elevation_select_crs">
-                          <property name="minimumSize">
-                           <size>
-                            <width>30</width>
-                            <height>0</height>
-                           </size>
-                          </property>
-                          <property name="maximumSize">
-                           <size>
-                            <width>30</width>
-                            <height>16777215</height>
-                           </size>
-                          </property>
-                          <property name="toolTip">
-                           <string>QGIS 좌표계 목록에서 결과 좌표계를 선택합니다.</string>
-                          </property>
-                          <property name="text">
-                           <string/>
-                          </property>
-                         </widget>
-                        </item>
-                       </layout>
-                       </item>
-                      </layout>
+                      </spacer>
                      </item>
-</layout>
+                    </layout>
                    </item>
-                   <item row="5" column="0" colspan="2">
+                   <item row="3" column="0" colspan="2">
                     <spacer name="verticalSpacer_elevation_gap_output">
                      <property name="orientation">
                       <enum>Qt::Vertical</enum>
@@ -5444,7 +5557,7 @@ QLabel#label_elevation_current_crs {
                      </layout>
                     </widget>
                    </item>
-                   <item row="7" column="0" colspan="2">
+                   <item row="5" column="0" colspan="2">
                     <spacer name="verticalSpacer_elevation_gap_4">
                      <property name="orientation">
                       <enum>Qt::Vertical</enum>
@@ -5460,7 +5573,7 @@ QLabel#label_elevation_current_crs {
                      </property>
                     </spacer>
                    </item>
-                   <item row="8" column="0" colspan="2">
+                   <item row="4" column="0" colspan="2">
                     <widget class="QWidget" name="widget_elevation_options">
                      <layout class="QGridLayout" name="gridLayout_elevation_options" columnstretch="1,1,1">
                       <property name="horizontalSpacing">
@@ -5586,7 +5699,7 @@ QLabel#label_elevation_current_crs {
                      </layout>
                     </widget>
                    </item>
-                   <item row="9" column="0" colspan="2">
+                   <item row="7" column="0" colspan="2">
                     <spacer name="verticalSpacer_elevation_gap_5">
                      <property name="orientation">
                       <enum>Qt::Vertical</enum>
@@ -5602,7 +5715,7 @@ QLabel#label_elevation_current_crs {
                      </property>
                     </spacer>
                    </item>
-                   <item row="10" column="0">
+                   <item row="11" column="0">
                     <widget class="QLabel" name="label_elevation_progress">
                      <property name="text">
                       <string>진행률</string>
@@ -5612,14 +5725,14 @@ QLabel#label_elevation_current_crs {
                      </property>
                     </widget>
                    </item>
-                   <item row="10" column="1">
+                   <item row="11" column="1">
                     <widget class="QProgressBar" name="progress_elevation_analysis">
                      <property name="value">
                       <number>0</number>
                      </property>
                     </widget>
                    </item>
-                   <item row="11" column="0" colspan="2">
+                   <item row="10" column="0" colspan="2">
                     <spacer name="verticalSpacer_elevation_gap_6">
                      <property name="orientation">
                       <enum>Qt::Vertical</enum>
@@ -5635,7 +5748,7 @@ QLabel#label_elevation_current_crs {
                      </property>
                     </spacer>
                    </item>
-                   <item row="12" column="0">
+                   <item row="13" column="0">
                     <widget class="QLabel" name="label_elevation_status_title">
                      <property name="text">
                       <string>상태</string>
@@ -5645,7 +5758,7 @@ QLabel#label_elevation_current_crs {
                      </property>
                     </widget>
                    </item>
-                   <item row="12" column="1">
+                   <item row="13" column="1">
                     <widget class="QLabel" name="label_elevation_status">
                      <property name="sizePolicy">
                       <sizepolicy hsizetype="Ignored" vsizetype="Preferred">
@@ -5664,7 +5777,7 @@ QLabel#label_elevation_current_crs {
                      </property>
                     </widget>
                    </item>
-                   <item row="13" column="0" colspan="2">
+                   <item row="12" column="0" colspan="2">
                     <spacer name="verticalSpacer_elevation_gap_7">
                      <property name="orientation">
                       <enum>Qt::Vertical</enum>
@@ -5680,7 +5793,7 @@ QLabel#label_elevation_current_crs {
                      </property>
                     </spacer>
                    </item>
-                   <item row="14" column="0" colspan="2">
+                   <item row="8" column="0" colspan="2">
                     <layout class="QHBoxLayout" name="horizontalLayout_elevation_run">
                      <property name="spacing">
                       <number>6</number>
@@ -5738,8 +5851,8 @@ QLabel#label_elevation_current_crs {
                      </item>
                     </layout>
                    </item>
-                   <item row="15" column="0" colspan="2">
-                    <layout class="QHBoxLayout" name="horizontalLayout_elevation_buttons" stretch="1,1">
+                   <item row="9" column="0" colspan="2">
+                    <layout class="QHBoxLayout" name="horizontalLayout_elevation_buttons" stretch="1">
                      <property name="spacing">
                       <number>6</number>
                      </property>
@@ -5767,31 +5880,10 @@ QLabel#label_elevation_current_crs {
                         <string>VWorld 에서 수치지형도를 새로 받아 위에서 체크한 표고·경사 결과를 만듭니다(등고선 레이어를 고르면 받지 않고 그 레이어로 분석).</string>
                        </property>
                        <property name="text">
-                        <string>신규 다운로드
-후 분석</string>
+                        <string>신규 다운로드 후 분석</string>
                        </property>
                        <property name="k_role" stdset="0">
                         <string>primary</string>
-                       </property>
-                      </widget>
-                     </item>
-                     <item>
-                      <widget class="QPushButton" name="btn_elevation_analysis_existing">
-                       <property name="minimumSize">
-                        <size>
-                         <width>0</width>
-                         <height>40</height>
-                        </size>
-                       </property>
-                       <property name="toolTip">
-                        <string>예전에 받아 둔 수치지형도(지금 결과 폴더·다른 프로젝트 폴더)로 분석합니다. 받아 둔 것이 없으면 [신규 다운로드 후 분석]을 누르세요.</string>
-                       </property>
-                       <property name="text">
-                        <string>기존 다운로드
-파일로 분석</string>
-                       </property>
-                       <property name="k_role" stdset="0">
-                        <string>secondary</string>
                        </property>
                       </widget>
                      </item>
@@ -6213,15 +6305,21 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                    <item>
                     <widget class="QTreeWidget" name="tree_theme_items">
                      <property name="sizePolicy">
-                      <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+                      <sizepolicy hsizetype="Expanding" vsizetype="Preferred">
                        <horstretch>0</horstretch>
-                       <verstretch>1</verstretch>
+                       <verstretch>0</verstretch>
                       </sizepolicy>
                      </property>
                      <property name="minimumSize">
                       <size>
                        <width>0</width>
                        <height>220</height>
+                      </size>
+                     </property>
+                     <property name="maximumSize">
+                      <size>
+                       <width>16777215</width>
+                       <height>300</height>
                       </size>
                      </property>
                      <property name="headerHidden">
@@ -6377,30 +6475,10 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         <string>폴더에 없는 새 기준일 자료만 받아 저장·압축 해제합니다. 예전 기준일 자료는 지우지 않고 쌓입니다.</string>
                        </property>
                        <property name="text">
-                        <string>신규 다운로드</string>
+                        <string>다운로드·불러오기</string>
                        </property>
                        <property name="k_role" stdset="0">
                         <string>primary</string>
-                       </property>
-                      </widget>
-                     </item>
-                     <item row="0" column="1">
-                      <widget class="QPushButton" name="btn_theme_load">
-                       <property name="minimumSize">
-                        <size>
-                         <width>0</width>
-                         <height>40</height>
-                        </size>
-                       </property>
-                       <property name="toolTip">
-                        <string>다운로드 없이 폴더에 받아 둔 자료를 '불러올 기준일' 기준으로 QGIS에 불러옵니다(다른 프로젝트 폴더에 받아 둔 것도 찾아 줌).</string>
-                       </property>
-                       <property name="text">
-                        <string>기존 다운로드
-파일 불러오기</string>
-                       </property>
-                       <property name="k_role" stdset="0">
-                        <string>secondary</string>
                        </property>
                       </widget>
                      </item>
@@ -6484,7 +6562,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </sizepolicy>
                        </property>
                        <property name="text">
-                        <string>시도와 항목을 고르고 [신규 다운로드]를 누르세요.</string>
+                        <string>시도와 항목을 고르고 [다운로드·불러오기]를 누르세요.</string>
                        </property>
                        <property name="wordWrap">
                         <bool>true</bool>
@@ -6498,6 +6576,19 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                    </item>
                   </layout>
                  </widget>
+                </item>
+                <item>
+                 <spacer name="verticalSpacer_theme_bottom">
+                  <property name="orientation">
+                   <enum>Qt::Vertical</enum>
+                  </property>
+                  <property name="sizeHint" stdset="0">
+                   <size>
+                    <width>0</width>
+                    <height>0</height>
+                   </size>
+                  </property>
+                 </spacer>
                 </item>
                </layout>
               </widget>
@@ -7015,30 +7106,10 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        <string>VWorld 에서 고른 자료의 새 기준일만 받습니다(같은 기준일이면 폴더 파일 사용). '받은 뒤 바로 불러오기'가 켜져 있으면 범례를 입혀 불러옵니다. 설정 탭에서 브이월드 로그인이 필요합니다.</string>
                       </property>
                       <property name="text">
-                       <string>신규 다운로드</string>
+                       <string>다운로드·불러오기</string>
                       </property>
                       <property name="k_role" stdset="0">
                        <string>primary</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item row="0" column="1">
-                     <widget class="QPushButton" name="btn_farm_load">
-                      <property name="minimumSize">
-                       <size>
-                        <width>0</width>
-                        <height>40</height>
-                       </size>
-                      </property>
-                      <property name="toolTip">
-                       <string>다운로드 없이 폴더에 있는 최신 기준일 자료를 범례를 입혀 불러옵니다.</string>
-                      </property>
-                      <property name="text">
-                       <string>기존 다운로드
-파일 불러오기</string>
-                      </property>
-                      <property name="k_role" stdset="0">
-                       <string>secondary</string>
                       </property>
                      </widget>
                     </item>
@@ -7122,7 +7193,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        </sizepolicy>
                       </property>
                       <property name="text">
-                       <string>시도·시군과 받을 자료를 고르고 [신규 다운로드]를 누르세요.</string>
+                       <string>시도·시군과 받을 자료를 고르고 [다운로드·불러오기]를 누르세요.</string>
                       </property>
                       <property name="wordWrap">
                        <bool>true</bool>
@@ -7677,30 +7748,10 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        <string>VWorld 에서 고른 자료의 새 기준일만 받습니다(같은 기준일이면 폴더 파일 사용). '받은 뒤 바로 불러오기'가 켜져 있으면 범례를 입혀 불러옵니다. 설정 탭에서 브이월드 로그인이 필요합니다.</string>
                       </property>
                       <property name="text">
-                       <string>신규 다운로드</string>
+                       <string>다운로드·불러오기</string>
                       </property>
                       <property name="k_role" stdset="0">
                        <string>primary</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item row="0" column="1">
-                     <widget class="QPushButton" name="btn_river_load">
-                      <property name="minimumSize">
-                       <size>
-                        <width>0</width>
-                        <height>40</height>
-                       </size>
-                      </property>
-                      <property name="toolTip">
-                       <string>다운로드 없이 폴더에 있는 최신 기준일 자료를 범례를 입혀 불러옵니다.</string>
-                      </property>
-                      <property name="text">
-                       <string>기존 다운로드
-파일 불러오기</string>
-                      </property>
-                      <property name="k_role" stdset="0">
-                       <string>secondary</string>
                       </property>
                      </widget>
                     </item>
@@ -7784,7 +7835,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        </sizepolicy>
                       </property>
                       <property name="text">
-                       <string>시도·시군과 받을 자료를 고르고 [신규 다운로드]를 누르세요.</string>
+                       <string>시도·시군과 받을 자료를 고르고 [다운로드·불러오기]를 누르세요.</string>
                       </property>
                       <property name="wordWrap">
                        <bool>true</bool>
@@ -8309,30 +8360,10 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        <string>VWorld 에서 고른 자료의 새 기준일만 받습니다(같은 기준일이면 폴더 파일 사용). '받은 뒤 바로 불러오기'가 켜져 있으면 범례를 입혀 불러옵니다. 설정 탭에서 브이월드 로그인이 필요합니다.</string>
                       </property>
                       <property name="text">
-                       <string>신규 다운로드</string>
+                       <string>다운로드·불러오기</string>
                       </property>
                       <property name="k_role" stdset="0">
                        <string>primary</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item row="0" column="1">
-                     <widget class="QPushButton" name="btn_road_load">
-                      <property name="minimumSize">
-                       <size>
-                        <width>0</width>
-                        <height>40</height>
-                       </size>
-                      </property>
-                      <property name="toolTip">
-                       <string>다운로드 없이 폴더에 있는 최신 기준일 자료를 범례를 입혀 불러옵니다.</string>
-                      </property>
-                      <property name="text">
-                       <string>기존 다운로드
-파일 불러오기</string>
-                      </property>
-                      <property name="k_role" stdset="0">
-                       <string>secondary</string>
                       </property>
                      </widget>
                     </item>
@@ -8416,7 +8447,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        </sizepolicy>
                       </property>
                       <property name="text">
-                       <string>시도·시군과 받을 자료를 고르고 [신규 다운로드]를 누르세요.</string>
+                       <string>시도·시군과 받을 자료를 고르고 [다운로드·불러오기]를 누르세요.</string>
                       </property>
                       <property name="wordWrap">
                        <bool>true</bool>
@@ -8730,7 +8761,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                      <enum>QFormLayout::WrapAllRows</enum>
                     </property>
                     <item row="0" column="0" colspan="2">
-                     <layout class="QGridLayout" name="gridLayout_eco_region" columnstretch="1,1">
+                     <layout class="QGridLayout" name="gridLayout_eco_region" columnstretch="1,1,0">
                       <property name="horizontalSpacing">
                        <number>6</number>
                       </property>
@@ -8780,6 +8811,32 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         </property>
                        </widget>
                       </item>
+                      <item row="0" column="2">
+                       <widget class="QLabel" name="label_eco_crs">
+                        <property name="text">
+                         <string>좌표계</string>
+                        </property>
+                        <property name="k_role" stdset="0">
+                         <string>sub</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="2">
+                       <widget class="QComboBox" name="combo_eco_crs">
+                        <property name="enabled">
+                         <bool>false</bool>
+                        </property>
+                        <property name="toolTip">
+                         <string>VWorld 생태자연도는 EPSG:5186(GRS80 중부원점) 하나로만 제공되어 고정입니다.</string>
+                        </property>
+                        <property name="sizeAdjustPolicy">
+                         <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
+                        </property>
+                        <property name="minimumContentsLength">
+                         <number>4</number>
+                        </property>
+                       </widget>
+                      </item>
 </layout>
                     </item>
                     <item row="1" column="0" colspan="2">
@@ -8801,7 +8858,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                     <item row="2" column="0">
                      <widget class="QLabel" name="label_eco_source">
                       <property name="text">
-                       <string>자료 출처</string>
+                       <string>자료 선택</string>
                       </property>
                       <property name="k_role" stdset="0">
                        <string>sub</string>
@@ -9002,30 +9059,10 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        <string>VWorld 에서 고른 자료의 새 기준일만 받습니다(같은 기준일이면 폴더 파일 사용). '받은 뒤 바로 불러오기'가 켜져 있으면 범례를 입혀 불러옵니다. 설정 탭에서 브이월드 로그인이 필요합니다.</string>
                       </property>
                       <property name="text">
-                       <string>신규 다운로드</string>
+                       <string>다운로드·불러오기</string>
                       </property>
                       <property name="k_role" stdset="0">
                        <string>primary</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item row="0" column="1">
-                     <widget class="QPushButton" name="btn_eco_load">
-                      <property name="minimumSize">
-                       <size>
-                        <width>0</width>
-                        <height>40</height>
-                       </size>
-                      </property>
-                      <property name="toolTip">
-                       <string>다운로드 없이 폴더에 있는 최신 자료를 등급 범례를 입혀 불러옵니다.</string>
-                      </property>
-                      <property name="text">
-                       <string>기존 다운로드
-파일 불러오기</string>
-                      </property>
-                      <property name="k_role" stdset="0">
-                       <string>secondary</string>
                       </property>
                      </widget>
                     </item>
@@ -9109,7 +9146,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                        </sizepolicy>
                       </property>
                       <property name="text">
-                       <string>시도·시군을 고르고 [신규 다운로드]를 누르세요.</string>
+                       <string>시도·시군을 고르고 [다운로드·불러오기]를 누르세요.</string>
                       </property>
                       <property name="wordWrap">
                        <bool>true</bool>
@@ -10611,7 +10648,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                     </item>
                     <item row="5" column="0" colspan="2">
                      <widget class="QLabel" name="label_building_source">
-                      <property name="text"><string>자료 출처</string></property>
+                      <property name="text"><string>자료 선택</string></property>
                       <property name="k_role" stdset="0"><string>sub</string></property>
                      </widget>
                     </item>
@@ -10622,7 +10659,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                       <property name="toolTip">
                        <string>건축물대장: 공공데이터포털 원본(가장 정확, 법정동 단위로 묶어 호출 절약). 건축물정보(VWorld 2D): VWorld 건물 도형 + 대장 속성(범위로 빠르게, 위치로 필지를 정해 빠짐이 있을 수 있음).</string>
                       </property>
-                      <item><property name="text"><string>건축물대장 (공공데이터포털)</string></property></item>
+                      <item><property name="text"><string>건축물대장 (공공데이터포털) API</string></property></item>
                       <item><property name="text"><string>건축물정보 (VWorld 2D 건물 도형)</string></property></item>
                      </widget>
                     </item>
@@ -10716,7 +10753,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                         <verstretch>0</verstretch>
                        </sizepolicy>
                       </property>
-                      <property name="text"><string>지적도 레이어·자료 출처·조회 대상을 고르고 [건축물 정보 조회]를 누르세요. (인증키는 설정 탭: 건축물대장은 공공데이터포털, 건축물정보는 VWorld)</string></property>
+                      <property name="text"><string>지적도 레이어·자료 선택·조회 대상을 고르고 [건축물 정보 조회]를 누르세요. (인증키는 설정 탭: 건축물대장은 공공데이터포털, 건축물정보는 VWorld)</string></property>
                       <property name="wordWrap"><bool>true</bool></property>
                       <property name="k_role" stdset="0"><string>hint</string></property>
                      </widget>
@@ -11075,6 +11112,204 @@ QLabel { background: transparent; }</string>
                 <spacer name="verticalSpacer_building_bottom">
                  <property name="orientation"><enum>Qt::Vertical</enum></property>
                  <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+                </spacer>
+               </item>
+              </layout>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+          <widget class="QWidget" name="tab_zone_report">
+           <property name="styleSheet">
+            <string notr="true">  background-color: rgb(255, 255, 255); </string>
+           </property>
+           <attribute name="title">
+            <string>종합분석</string>
+           </attribute>
+           <layout class="QVBoxLayout" name="verticalLayout_zone_tab">
+            <property name="spacing"><number>0</number></property>
+            <property name="leftMargin"><number>0</number></property>
+            <property name="topMargin"><number>0</number></property>
+            <property name="rightMargin"><number>0</number></property>
+            <property name="bottomMargin"><number>0</number></property>
+            <item>
+             <widget class="QWidget" name="scroll_zone_contents">
+              <property name="styleSheet">
+               <string notr="true">QGroupBox {
+    background-color: rgb(255, 255, 255);
+    border: 1px solid rgb(200, 200, 210);
+    border-radius: 10px;
+    margin-top: 10px;
+    padding-top: 8px;
+    font-weight: 600;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 10px;
+    padding: 0 4px;
+    color: rgb(45, 52, 66);
+}
+QPushButton[k_role="primary"] {
+    color: rgb(255, 255, 255);
+    background-color: rgb(42, 120, 214);
+    border: 1px solid rgb(255, 255, 255);
+    border-radius: 10px;
+    padding: 7px 12px;
+}
+QPushButton[k_role="primary"]:hover { background-color: rgb(77, 143, 226); }
+QPushButton[k_role="primary"]:pressed { background-color: rgb(32, 93, 169); }
+QPushButton[k_role="primary"]:disabled { background-color: rgb(178, 187, 199); }
+QPushButton[k_role="secondary"] {
+    color: rgb(42, 120, 214);
+    background-color: rgb(255, 255, 255);
+    border: 1px solid rgb(42, 120, 214);
+    border-radius: 10px;
+    padding: 7px 12px;
+}
+QPushButton[k_role="secondary"]:hover { background-color: rgb(234, 243, 255); }
+QPushButton[k_role="secondary"]:pressed { background-color: rgb(214, 231, 252); }
+QPushButton[k_role="secondary"]:disabled {
+    color: rgb(145, 151, 163);
+    border-color: rgb(178, 187, 199);
+}
+QPushButton[k_role="small"] {
+    color: rgb(42, 120, 214);
+    background-color: rgb(255, 255, 255);
+    border: 1px solid rgb(42, 120, 214);
+    border-radius: 6px;
+    padding: 1px 8px;
+    font-size: 8pt;
+}
+QPushButton[k_role="small"]:hover { background-color: rgb(234, 243, 255); }
+QPushButton[k_role="small"]:pressed { background-color: rgb(214, 231, 252); }
+QPushButton[k_role="small"]:disabled { color: rgb(145, 151, 163); border-color: rgb(178, 187, 199); }
+QToolButton#btn_jibun_advanced { border: none; color: rgb(42, 120, 214); padding: 3px; }
+QLabel[k_role="hint"] { color: rgb(85, 93, 109); }
+/* 윈도우 기본 스타일의 버튼 최소 폭(75px) 강제를 풀어 좁은 창에서도 줄어들게 */
+QPushButton { min-width: 0px; }
+QComboBox QAbstractItemView {
+    background-color: rgb(255, 255, 255);
+    color: rgb(45, 52, 66);
+    selection-background-color: rgb(42, 120, 214);
+    selection-color: rgb(255, 255, 255);
+}
+/* 선택칸(콤보) 색: 지적도 도구·표고 탭과 같게 옅은 파란 배경 + 파란 테두리 */
+QComboBox {
+    background-color: rgb(245, 249, 255);
+    border: 1px solid rgb(141, 180, 232);
+    border-radius: 4px;
+    padding: 2px 4px;
+}
+QComboBox:hover { border-color: rgb(42, 120, 214); }
+QComboBox:disabled {
+    background-color: rgb(240, 241, 244);
+    border-color: rgb(200, 200, 210);
+    color: rgb(150, 155, 165);
+}
+/* 칸 이름표: 작은 회색 글씨(표고·경사 탭과 같은 규칙) */
+QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-size: 8pt; }</string>
+              </property>
+              <layout class="QVBoxLayout" name="verticalLayout_zone_contents">
+               <property name="spacing"><number>7</number></property>
+               <property name="leftMargin"><number>2</number></property>
+               <property name="topMargin"><number>3</number></property>
+               <property name="rightMargin"><number>2</number></property>
+               <property name="bottomMargin"><number>6</number></property>
+               <item>
+                <widget class="QGroupBox" name="groupBox_zone">
+                 <property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                 <property name="title"><string>구역계 종합분석 (VWorld 자동)</string></property>
+                 <layout class="QVBoxLayout" name="verticalLayout_zone">
+                  <property name="spacing"><number>4</number></property>
+                  <item>
+                   <widget class="QLabel" name="label_zone_layer">
+                    <property name="text"><string>구역계 레이어</string></property>
+                    <property name="k_role" stdset="0"><string>sub</string></property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QgsMapLayerComboBox" name="combo_zone_layer">
+                    <property name="toolTip"><string>분석할 구역계(폴리곤) 레이어입니다. 프로젝트마다 기억합니다. 선택한 도형이 있으면 그 도형만, 없으면 전체 도형을 씁니다.</string></property>
+                    <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+                    <property name="minimumContentsLength"><number>4</number></property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QLabel" name="label_zone_items">
+                    <property name="text"><string>분석 항목</string></property>
+                    <property name="k_role" stdset="0"><string>sub</string></property>
+                   </widget>
+                  </item>
+                  <item>
+                   <layout class="QGridLayout" name="gridLayout_zone" columnstretch="1,1">
+                    <property name="horizontalSpacing"><number>6</number></property>
+                    <property name="verticalSpacing"><number>2</number></property>
+                 <item row="0" column="0">
+                  <widget class="QCheckBox" name="cb_zone_cadastral">
+                   <property name="toolTip"><string>구역계 범위의 VWorld 연속지적도(API)를 받아 지번 끝 글자로 지목을, VWorld 토지소유정보 API로 소유자를 나눕니다.</string></property>
+                   <property name="text"><string>지목 · 소유자</string></property>
+                   <property name="checked"><bool>true</bool></property>
+                  </widget>
+                 </item>
+                 <item row="0" column="1">
+                  <widget class="QCheckBox" name="cb_zone_elevation">
+                   <property name="toolTip"><string>구역계가 걸친 시군구의 VWorld 수치지형도(1:5,000) 등고선으로 TIN 표고·경사도를 만들어 구역계로 자릅니다. 받아 둔 파일이 없으면 브이월드 로그인이 필요합니다.</string></property>
+                   <property name="text"><string>표고 · 경사</string></property>
+                   <property name="checked"><bool>true</bool></property>
+                  </widget>
+                 </item>
+                 <item row="1" column="0">
+                  <widget class="QCheckBox" name="cb_zone_farm">
+                   <property name="toolTip"><string>구역계가 걸친 시군의 VWorld 농업진흥지역·보전산지를 [농지산지] 탭 방식대로 받아(받아 둔 파일은 그대로) 구역계로 자릅니다.</string></property>
+                   <property name="text"><string>농지 · 산지</string></property>
+                   <property name="checked"><bool>true</bool></property>
+                  </widget>
+                 </item>
+                 <item row="1" column="1">
+                  <widget class="QCheckBox" name="cb_zone_ecology">
+                   <property name="toolTip"><string>구역계가 걸친 시군의 VWorld 생태자연도를 [생태자연도] 탭 방식대로 받아(받아 둔 파일은 그대로) 등급별로 나눕니다.</string></property>
+                   <property name="text"><string>생태자연도</string></property>
+                   <property name="checked"><bool>true</bool></property>
+                  </widget>
+                 </item>
+                   </layout>
+                  </item>
+                  <item>
+                   <widget class="QLabel" name="label_zone_note">
+                    <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Preferred"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                    <property name="text"><string>구역계만 고르면 VWorld 자료를 알아서 받아 구역계로 자르고, 면적표와 조판(A4, 한 장에 두 주제)을 만듭니다. 지적도·소유자는 VWorld API 인증키, 표고·농지산지·생태자연도는 받아 둔 파일이 없을 때 브이월드 로그인이 필요합니다.</string></property>
+                    <property name="wordWrap"><bool>true</bool></property>
+                    <property name="k_role" stdset="0"><string>hint</string></property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QPushButton" name="btn_zone_report">
+                    <property name="minimumSize"><size><width>0</width><height>40</height></size></property>
+                    <property name="toolTip"><string>체크한 항목의 VWorld 자료를 받아 구역계로 자르고, 면적표·조판을 만들어 엽니다.</string></property>
+                    <property name="text"><string>종합분석 시작</string></property>
+                    <property name="k_role" stdset="0"><string>primary</string></property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QProgressBar" name="progress_zone_report">
+                    <property name="value"><number>0</number></property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QLabel" name="label_zone_status">
+                    <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Preferred"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                    <property name="styleSheet"><string notr="true">color: rgb(85, 93, 109);</string></property>
+                    <property name="text"><string>구역계 레이어를 고르고 [종합분석 시작]을 누르세요.</string></property>
+                    <property name="wordWrap"><bool>true</bool></property>
+                   </widget>
+                  </item>
+                 </layout>
+                </widget>
+               </item>
+               <item>
+                <spacer name="verticalSpacer_zone">
+                 <property name="orientation"><enum>Qt::Vertical</enum></property>
+                 <property name="sizeHint"><size><width>20</width><height>0</height></size></property>
                 </spacer>
                </item>
               </layout>

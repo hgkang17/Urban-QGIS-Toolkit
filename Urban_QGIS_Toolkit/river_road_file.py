@@ -41,6 +41,12 @@ ROAD_LEGEND = (
     ("UIA200", "접도구역", _SETBACK_COLOR),
     ("UIB100", "접도구역(옛 고속국도법)", _SETBACK_COLOR),
 )
+OUTLINE_CODES = {code for code, _label, _color in ROAD_LEGEND}
+
+
+def outline_only(legend):
+    codes = [code for code, _label, _color in legend]
+    return bool(codes) and all(code in OUTLINE_CODES for code in codes)
 
 ZONE_NAMES = {
     "UJ201": "하천구역", "UJ301": "소하천구역",
@@ -66,12 +72,12 @@ FILE_ITEMS = {
     "cb_river_wide": {
         "name": "실폭하천", "dataset_id": 30207, "scope": "nation",
         "vworld_regex": r"N3A_E0032111\.zip", "folder": (TOPO_FOLDER, "실폭하천"),
-        "style": ("fill", (70, 150, 230, 150), 0.1),
+        "style": ("fill", (70, 150, 230, 255), 0.1),
     },
     "cb_road_wide": {
         "name": "실폭도로", "dataset_id": 30057, "scope": "province",
         "folder": (ADDRESS_FOLDER,),
-        "style": ("fill", (175, 175, 175, 170), 0.1),
+        "style": ("fill", (175, 175, 175, 255), 0.1),
     },
     "cb_road_sidewalk": {
         "name": "인도", "dataset_id": 30221, "scope": "nation",
@@ -156,7 +162,7 @@ class RiverRoadController(FarmForestController):
 
     def item_legend_texts(self):
         return {
-            f"label_{checkbox[3:]}_legend": legend_line_html(legend)
+            f"label_{checkbox[3:]}_legend": legend_line_html(legend, outline_only=outline_only(legend))
             for checkbox, legend in self.ITEM_LEGENDS.items()
         }
 
@@ -168,7 +174,7 @@ class RiverRoadController(FarmForestController):
             layer.setRenderer(build_style_renderer(job["style"]))
             layer.triggerRepaint()
         else:
-            apply_legend(layer, job["legend"])
+            apply_legend(layer, job["legend"], outline_only=outline_only(job["legend"]))
 
     def build_jobs(self, create=False):
         province = self.province_combo.currentData()
@@ -267,7 +273,7 @@ class RiverRoadController(FarmForestController):
         if not os.path.isfile(boundary_path):
             zip_path = find_boundary_zip(job["boundary_root"])
             if zip_path is None:
-                raise RuntimeError("시군구 경계 자료(법정구역정보)가 없습니다. [신규 다운로드]로 받아 주세요.")
+                raise RuntimeError("시군구 경계 자료(법정구역정보)가 없습니다. [다운로드·불러오기]로 받아 주세요.")
             self._set_status(f"{job['city_label']} 경계 만드는 중(법정구역정보)...")
             theme.run_without_freezing(build_city_boundary, zip_path, job["city_codes"], boundary_path)
         clipped = []

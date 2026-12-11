@@ -288,16 +288,22 @@ def fetch_many(key, pnus, cancel_event=None, progress=None, workers=WORKERS):
 
     fetched = run(tasks, job, "fetch") if not cancel_event.is_set() else {}
 
+    retry_dongs = [dong for dong, pages in bulk.items()
+                   if any((fetched.get(("page", dong, page)) or ("",))[0] == "error" for page in range(1, pages + 1))]
+    if retry_dongs and not cancel_event.is_set():
+        retry_tasks = [("parcel", pnu, 0) for dong in retry_dongs for pnu in groups[dong]]
+        fetched.update(run(retry_tasks, job, "fetch"))
+        stats["retried_parcels"] = len(retry_tasks)
+    retried = set(retry_dongs)
+
     results = {pnu: [] for pnu in empty}
     errors = {}
     for dong, pages in bulk.items():
+        if dong in retried:
+            singles.extend(groups[dong])
+            continue
         page_states = [fetched.get(("page", dong, page)) for page in range(1, pages + 1)]
         if any(state is None for state in page_states):
-            continue
-        failed = next((value for state, value in page_states if state == "error"), None)
-        if failed is not None:
-            for pnu in groups[dong]:
-                errors[pnu] = failed
             continue
         targets = set(groups[dong])
         found = {pnu: [] for pnu in targets}

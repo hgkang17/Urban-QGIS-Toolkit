@@ -570,7 +570,9 @@ def vworld_download_named_file(
     os.makedirs(output_directory, exist_ok=True)
 
     started_downloads = []
-    on_download = started_downloads.append
+
+    def on_download(download):
+        started_downloads.append(download)
 
     async def _download_in_background():
         page = None
@@ -700,6 +702,7 @@ def vworld_download_named_file(
                     os.replace(native_path, target_path)
             else:
                 await download.save_as(target_path)
+            reject_installer_zip(target_path)
 
             print(f"[OK] VWorld 자동 다운로드 완료: {target_path}")
             if hasattr(dock_widget, "Vworld_status"):
@@ -781,6 +784,33 @@ _LIST_CACHE_SECONDS = 60
 _LIST_ROW_REGEX = re.compile(r"<li\b[^>]*>(.*?)</li>", re.S)
 _DOWNLOAD_ARGS_REGEX = re.compile(r"listFnc\.download\(\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'(\d+)'")
 _HTTP_DOWNLOAD_URL = "https://www.vworld.kr/dtmk/downloadResourceFile.do"
+INSTALLER_ZIP_MESSAGE = (
+    "VWorld 가 자료 대신 다운로드 프로그램 설치 파일(raonkSetup.exe)을 보냈습니다. "
+    "500MB 가 넘는 파일은 VWorld 의 다운로드 프로그램(RAON K)으로만 받을 수 있어 자동 받기가 안 됩니다. "
+    "VWorld 사이트에서 직접 받아 저장 폴더에 넣어 주세요."
+)
+
+
+def installer_only_zip(path):
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = [name for name in archive.namelist() if not name.endswith("/")]
+    except (OSError, zipfile.BadZipFile):
+        return False
+    return bool(names) and all(name.lower().endswith((".exe", ".msi")) for name in names)
+
+
+def reject_installer_zip(path):
+    if path and os.path.isfile(path) and installer_only_zip(path):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        raise RuntimeError(INSTALLER_ZIP_MESSAGE)
+
+
 _HTTP_DOWNLOAD_MAX_KB = 512000
 
 
@@ -883,6 +913,7 @@ def _http_download_file(url, cookie_header, target_path, cancel_event):
                 output.write(chunk)
         if not zipfile.is_zipfile(part_path):
             raise RuntimeError("zip 이 아닌 응답(로그인이 풀렸거나 받을 수 없는 파일)")
+        reject_installer_zip(part_path)
         os.replace(part_path, target_path)
     finally:
         if os.path.exists(part_path):
@@ -975,7 +1006,9 @@ def vworld_download_matching_file(
         )
 
     started_downloads = []
-    on_download = started_downloads.append
+
+    def on_download(download):
+        started_downloads.append(download)
 
     def _decide(candidates):
         if not candidates:
@@ -1017,7 +1050,7 @@ def vworld_download_matching_file(
 
                 base_date, filename, page_number, target_path = chosen
                 download_args = download_infos.get((base_date, filename, page_number))
-                if download_args and download_args[2] <= _HTTP_DOWNLOAD_MAX_KB:
+                if download_args:
                     import threading
 
                     ds_id, file_no, _size_kb = download_args
@@ -1122,8 +1155,16 @@ def vworld_download_matching_file(
                     files_before[existing_name] = (stat.st_mtime_ns, stat.st_size)
 
             page.on("download", on_download)
+            file_match = re.search(r"download\(\s*['\"]([^'\"]+)['\"]\s*,\s*['\"]?(\d+)", onclick_text)
             async with page.expect_download(timeout=300000) as download_info:
-                if file_size_kb > 512000:
+                if file_size_kb > 512000 and file_match:
+                    big_url = f"{_HTTP_DOWNLOAD_URL}?ds_id={file_match.group(1)}&fileNo={file_match.group(2)}"
+                    await page.evaluate(
+                        "url => { const f = document.createElement('iframe'); f.style.display = 'none';"
+                        " f.src = url; document.body.appendChild(f); }",
+                        big_url,
+                    )
+                elif file_size_kb > 512000:
                     await target_item.locator("input[name='chkDs']").check(force=True)
                     await page.get_by_role("button", name="선택다운로드", exact=True).click()
                 else:
@@ -1147,6 +1188,7 @@ def vworld_download_matching_file(
                     os.replace(native_path, target_path)
             else:
                 await download.save_as(target_path)
+            reject_installer_zip(target_path)
 
             print(f"[OK] VWorld 다운로드 완료: {target_path}")
             report(status="downloaded", path=target_path, filename=filename, base_date=base_date)

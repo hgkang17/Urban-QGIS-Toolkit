@@ -107,8 +107,17 @@ def _umd_sources(zip_path):
         return found
 
     shp_paths = walk("/vsizip/" + zip_path.replace("\\", "/"), 0)
-    umd = [path for path in shp_paths if "UMD" in os.path.basename(path).upper()]
-    return umd or shp_paths
+    def kind(path):
+        name = os.path.basename(path).upper()
+        if "(SIG)" in name or "_SIG" in name:
+            return 0
+        if "UMD" in name or "(EMD)" in name or "_EMD" in name:
+            return 1
+        if "(LIO)" in name or "_LIO" in name or "_RI_" in name:
+            return 3
+        return 2
+    ordered = sorted((path for path in shp_paths if kind(path) < 3), key=kind)
+    return ordered or shp_paths
 
 
 def build_city_boundary(zip_path, codes, output_path):
@@ -128,13 +137,18 @@ def build_city_boundary(zip_path, codes, output_path):
         layer = source.GetLayer(0)
         names = [layer.GetLayerDefn().GetFieldDefn(i).GetName().upper()
                  for i in range(layer.GetLayerDefn().GetFieldCount())]
-        if "EMD_CD" not in names and "COL_ADM_SE" not in names:
-            continue
+        named = "EMD_CD" in names or "COL_ADM_SE" in names
         for feature in layer:
-            emd = str(feature.GetField("EMD_CD") or "") if "EMD_CD" in names else ""
-            sgg = str(feature.GetField("COL_ADM_SE") or "") if "COL_ADM_SE" in names else ""
-            if sgg not in codes and emd[:5] not in codes:
-                continue
+            if named:
+                emd = str(feature.GetField("EMD_CD") or "") if "EMD_CD" in names else ""
+                sgg = str(feature.GetField("COL_ADM_SE") or "") if "COL_ADM_SE" in names else ""
+                if sgg not in codes and emd[:5] not in codes:
+                    continue
+            else:
+                values = {str(feature.GetField(i) or "").strip() for i in range(len(names))}
+                if not any(value in codes or (len(value) == 8 and value.isdigit() and value[:5] in codes)
+                           for value in values):
+                    continue
             geometry = feature.GetGeometryRef()
             if geometry is None:
                 continue
@@ -142,6 +156,8 @@ def build_city_boundary(zip_path, codes, output_path):
             union = geometry if union is None else union.Union(geometry)
             srs = srs or layer.GetSpatialRef().Clone()
         source = None
+        if union is not None:
+            break
     if union is None:
         raise RuntimeError(f"법정구역정보에서 시군구 코드 {', '.join(sorted(codes))} 를 찾지 못했습니다.")
     if not union.IsValid():

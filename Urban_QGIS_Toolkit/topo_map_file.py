@@ -25,7 +25,7 @@ from qgis.PyQt import QtCore, QtGui, QtWidgets
 
 from . import ngii_api
 from .download_toggle import DownloadToggle, lock_widgets
-from .elevation_analysis_file import connect_home_path_placeholder, default_data_root
+from .elevation_analysis_file import browse_start_folder, connect_home_path_placeholder, default_data_root
 from .ngii_login import ngii_login, set_ngii_status
 from .wheel_guard import block_wheel
 
@@ -330,7 +330,7 @@ class TopoMapController(QtCore.QObject):
         self.district_combo.blockSignals(False)
 
     def _choose_root(self):
-        path = QtWidgets.QFileDialog.getExistingDirectory(self.dock_widget, "저장 폴더", self.root_edit.text().strip())
+        path = QtWidgets.QFileDialog.getExistingDirectory(self.dock_widget, "저장 폴더", browse_start_folder(self.root_edit.text()))
         if path:
             self.root_edit.setText(os.path.normpath(path))
 

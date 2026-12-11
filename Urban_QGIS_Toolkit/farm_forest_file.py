@@ -15,7 +15,14 @@ from qgis.PyQt import QtCore, QtWidgets
 from . import continuous_theme_file as theme
 from . import download_registry as registry
 from .boundary_file import remember_boundary_zip
-from .elevation_analysis_file import connect_home_path_placeholder, default_data_root
+from .elevation_analysis_file import (
+    browse_start_folder,
+    connect_home_path_placeholder,
+    connect_project_location_changed,
+    default_data_root,
+    disconnect_project_location_changed,
+)
+from . import download_toggle
 from .download_toggle import DownloadToggle, lock_widgets
 from .vworld_login import cancel_download_task, vworld_download_matching_file
 from .wheel_guard import block_wheel
@@ -30,12 +37,12 @@ FARMLAND_LEGEND = (
 )
 FOREST_LEGEND = (
     ("UFM110", "임업용산지", (35, 139, 69)),
-    ("UFM120", "공익용산지", (101, 255, 162)),
-    ("UFM200", "준보전산지", (190, 170, 90)),
+    ("UFM120", "공익용산지", (78, 255, 204)),
+    ("UFM200", "준보전산지", (203, 255, 208)),
 )
 LEGEND_HINT_HIDDEN = {"UEA100"}
 OFFICIAL_NAMES = {"UE101": "농업진흥지역", "UF801": "보전산지"}
-FILL_ALPHA = 200
+FILL_ALPHA = 255
 
 ITEMS = (
     ("cb_farm_farmland", "농지", "03. 농지", "UE101", FARMLAND_LEGEND),
@@ -75,17 +82,27 @@ def legend_html(legends=(FARMLAND_LEGEND, FOREST_LEGEND)):
     return "<br/>".join(rows)
 
 
-def legend_line_html(legend):
+def legend_line_html(legend, outline_only=False):
+    mark = "□" if outline_only else "■"
     swatches = " ".join(
-        f'<span style="color:rgb{color};">■</span> {label}'
+        f'<span style="color:rgb{color};">{mark}</span> {label}'
         for code, label, color in legend if code not in LEGEND_HINT_HIDDEN
     )
     return f'<span style="color:rgb(120, 128, 142); font-size:8pt;">범례</span><br/>{swatches}'
 
 
-def build_renderer(legend):
+def build_renderer(legend, outline_only=False):
     categories = []
     for code, label, (red, green, blue) in legend:
+        if outline_only:
+            symbol = QgsFillSymbol.createSimple({
+                "style": "no",
+                "outline_color": f"{red},{green},{blue},255",
+                "outline_width": "0.5",
+                "outline_width_unit": "MM",
+            })
+            categories.append(QgsRendererCategory(code, symbol, f"{code} {label}"))
+            continue
         outline = tuple(int(value * 0.6) for value in (red, green, blue))
         symbol = QgsFillSymbol.createSimple({
             "color": f"{red},{green},{blue},{FILL_ALPHA}",
@@ -97,8 +114,8 @@ def build_renderer(legend):
     return QgsCategorizedSymbolRenderer(ZONE_CODE_EXPRESSION, categories)
 
 
-def apply_legend(layer, legend):
-    layer.setRenderer(build_renderer(legend))
+def apply_legend(layer, legend, outline_only=False):
+    layer.setRenderer(build_renderer(legend, outline_only))
     layer.triggerRepaint()
 
 
@@ -171,7 +188,10 @@ class FarmForestController(QtCore.QObject):
         self._mode = None
         self._cancel_requested = False
         self._skipped_count = 0
+        self._only_missing = False
+        self._local_jobs = []
         self._bind_ui()
+        self.refresh_action()
 
     def _bind_ui(self):
         dock = self.dock_widget
@@ -182,7 +202,7 @@ class FarmForestController(QtCore.QObject):
         self.root_edit = getattr(dock, f"input_{p}_root")
         self.root_browse = getattr(dock, f"btn_{p}_root_browse")
         self.download_button = getattr(dock, f"btn_{p}_download")
-        self.load_button = getattr(dock, f"btn_{p}_load")
+        self.load_button = getattr(dock, f"btn_{p}_load", None)
         self.check_button = getattr(dock, f"btn_{p}_check_update")
         self.load_checkbox = getattr(dock, f"cb_{p}_load_qgis")
         self.progress = getattr(dock, f"progress_{p}")
@@ -216,9 +236,20 @@ class FarmForestController(QtCore.QObject):
         self._populate_districts()
         self.province_combo.currentIndexChanged.connect(self._populate_districts)
         self.root_browse.clicked.connect(self._choose_root)
-        self.download_toggle = DownloadToggle(self.download_button, self.start_download, self.cancel)
+        self.download_toggle = DownloadToggle(self.download_button, self.primary_action, self.cancel)
         self.check_toggle = DownloadToggle(self.check_button, self.check_updates, self.cancel, "확인")
-        self.load_button.clicked.connect(self.load_local)
+        if self.load_button is not None:
+            self.load_button.clicked.connect(self.load_local)
+        self.province_combo.currentIndexChanged.connect(self.refresh_action)
+        self.district_combo.currentTextChanged.connect(self.refresh_action)
+        if self.crs_combo is not None:
+            self.crs_combo.currentIndexChanged.connect(self.refresh_action)
+        self.root_edit.textChanged.connect(self.refresh_action)
+        for checkbox in (*self.checkboxes.values(), *self.jimok_checkboxes.values()):
+            checkbox.toggled.connect(self.refresh_action)
+        connect_project_location_changed(self._on_project_location_changed)
+        for checkbox in self.jimok_checkboxes.values():
+            checkbox.toggled.connect(self._warn_jimok_district)
         combos = [combo for combo in (self.province_combo, self.district_combo, self.crs_combo) if combo]
         self._wheel_guard = block_wheel(self, combos)
 
@@ -270,7 +301,7 @@ class FarmForestController(QtCore.QObject):
 
     def _choose_root(self):
         path = QtWidgets.QFileDialog.getExistingDirectory(
-            self.dock_widget, "저장 폴더", self.root_edit.text().strip()
+            self.dock_widget, "저장 폴더", browse_start_folder(self.root_edit.text())
         )
         if path:
             self.root_edit.setText(os.path.normpath(path))
@@ -386,6 +417,44 @@ class FarmForestController(QtCore.QObject):
         self.district_combo.setEnabled(
             not busy and theme.province_can_split(self.province_combo.currentData())
         )
+        if not busy:
+            self.refresh_action()
+
+    def local_state(self):
+        notes = list(self._notes)
+        try:
+            jobs = self.build_jobs(create=False)
+        except Exception:
+            return "none"
+        finally:
+            self._notes = notes
+        needed = [job for job in jobs if not job.get("optional")] or jobs
+        if not needed:
+            return "none"
+        have = sum(1 for job in needed if theme.local_source(job) is not None)
+        return "all" if have == len(needed) else ("some" if have else "none")
+
+    def refresh_action(self, *_args):
+        if not hasattr(self, "download_toggle"):
+            return
+        try:
+            download_toggle.set_action_state(self.download_toggle, self.local_state())
+        except RuntimeError:
+            pass
+
+    def _on_project_location_changed(self, *_args):
+        try:
+            if not self.root_edit.text().strip():
+                self.refresh_action()
+        except RuntimeError:
+            disconnect_project_location_changed(self._on_project_location_changed)
+
+    def primary_action(self):
+        state = self.local_state()
+        if state == "all":
+            self.load_local()
+        else:
+            self.start_download(only_missing=(state == "some"))
 
     def _set_status(self, text, color=None):
         notes, self._notes = getattr(self, "_notes", []), []
@@ -397,7 +466,7 @@ class FarmForestController(QtCore.QObject):
         self.status.setStyleSheet(f"color: {color or self.COLOR_HINT};")
         self.status.setText(text)
 
-    def start_download(self):
+    def start_download(self, only_missing=False):
         if self._queue:
             return
         choice = self._offer_existing()
@@ -411,6 +480,7 @@ class FarmForestController(QtCore.QObject):
             self._load_city_copy(root)
             return
         self._root_override = root if action == registry.UPDATE else None
+        self._only_missing = only_missing and action != registry.UPDATE
         self._start_queue("download")
 
     def check_updates(self):
@@ -419,11 +489,17 @@ class FarmForestController(QtCore.QObject):
         self._root_override = None
         self._start_queue("check")
 
-    def _start_queue(self, mode):
+    def _start_queue(self, mode, jobs=None):
+        only_missing, self._only_missing = self._only_missing, False
         if not theme.vworld_ready(self.iface, self.dock_widget, self._effective_root()):
             self._root_override = None
             return
-        jobs = self.build_jobs(create=(mode == "download"))
+        if jobs is None:
+            jobs = self.build_jobs(create=(mode == "download"))
+        self._local_jobs = []
+        if mode == "download" and only_missing:
+            self._local_jobs = [job for job in jobs if theme.local_source(job) is not None]
+            jobs = [job for job in jobs if theme.local_source(job) is None]
         if not jobs:
             self._root_override = None
             self._set_status("받을 자료를 체크해 주세요.", self.COLOR_WARN)
@@ -498,7 +574,9 @@ class FarmForestController(QtCore.QObject):
             if result.get("error"):
                 line += f" · {result['error']}"
             print(f"{self.LOG_TAG} " + line)
-        loaded = self._load_jobs(self._done_jobs) if self.load_checkbox.isChecked() else 0
+        to_load = self._done_jobs + [job for job in self._local_jobs if job not in self._done_jobs]
+        self._local_jobs = []
+        loaded = self._load_jobs(to_load) if self.load_checkbox.isChecked() else 0
         self._root_override = None
         self._set_busy(False)
         self._mode = None
@@ -516,6 +594,7 @@ class FarmForestController(QtCore.QObject):
     def _finish_check(self):
         parts = []
         update_count = 0
+        update_labels = []
         for result in self._results:
             job = result["job"]
             local = theme.newest_local_date(job)
@@ -524,6 +603,7 @@ class FarmForestController(QtCore.QObject):
                 remote = theme.short_date(result.get("base_date"))
                 if theme.is_newer(remote, local):
                     update_count += 1
+                    update_labels.append(job["label"])
                     parts.append(f"{job['label']} 폴더 {local or '없음'} → VWorld {remote} 갱신")
                 else:
                     parts.append(f"{job['label']} 최신 {remote}")
@@ -544,10 +624,23 @@ class FarmForestController(QtCore.QObject):
             head = "취소됨" + (f" · 남은 {self._skipped_count}개 건너뜀" if self._skipped_count else "") + " · " + head
         self._cancel_requested = False
         summary = head + " · " + " · ".join(parts)
-        if update_count:
-            summary += " · [신규 다운로드]를 누르면 새 기준일만 받습니다"
         self._set_status(summary, self.COLOR_WARN if update_count else self.COLOR_OK)
         self._total = 0
+        if update_labels and not self._cancel_requested:
+            QtCore.QTimer.singleShot(0, lambda labels=update_labels: self._offer_updates(labels))
+
+    def _offer_updates(self, labels):
+        if self._queue:
+            return
+        what = f"{self.province_combo.currentText()} {self.district_combo.currentText()}".strip()
+        if not download_toggle.ask_download_updates(self.dock_widget, len(labels), what):
+            return
+        notes = list(self._notes)
+        jobs = [job for job in self.build_jobs(create=True) if job["label"] in labels]
+        self._notes = notes
+        if jobs:
+            self._root_override = None
+            self._start_queue("download", jobs=jobs)
 
     def cancel(self):
         if not self._queue:
@@ -579,6 +672,11 @@ class FarmForestController(QtCore.QObject):
             self._set_status(f"불러오기 완료: {loaded}개 레이어 · 다운로드 없이 폴더 자료 사용", self.COLOR_OK)
         elif self._notes:
             self._set_status("새로 불러온 레이어 없음", self.COLOR_OK)
+        else:
+            self._set_status("이미 불러와 있습니다(범례만 다시 적용) · 다운로드 없음", self.COLOR_OK)
+
+    def merge_parts(self, job, shp_paths):
+        return shp_paths
 
     def _load_jobs(self, jobs):
         project = QgsProject.instance()
@@ -597,11 +695,15 @@ class FarmForestController(QtCore.QObject):
                     shp_paths = version[2]
                 else:
                     shp_paths = theme.run_without_freezing(theme.prepare_shapefiles, version[2])
+                if len(shp_paths) > 1:
+                    self._set_status(f"{job['label']} · 도엽 {len(shp_paths)}개 합치는 중...")
+                    shp_paths = theme.run_without_freezing(self.merge_parts, job, shp_paths)
                 if job["city"] and version[0] == "zip":
                     self._set_status(f"{job['label']} · {job['city']} 자르는 중...")
                     shp_paths = self._cut_city(job, shp_paths)
             except Exception as error:
                 print(f"{self.LOG_TAG} 준비 실패: {job['label']} · {error}")
+                self._notes.append((f"{job['label']} 불러오기 실패: {error}", True))
                 continue
             if not shp_paths:
                 if not job.get("optional"):
@@ -626,7 +728,7 @@ class FarmForestController(QtCore.QObject):
                 loaded += 1
         self._flush_jimok_counts()
         if missing:
-            self._notes.append(("폴더에 자료 없음: " + ", ".join(missing) + " · [신규 다운로드]로 받으세요.", True))
+            self._notes.append(("폴더에 자료 없음: " + ", ".join(missing) + " · [다운로드·불러오기]로 받으세요.", True))
             print(f"{self.LOG_TAG} 폴더에 자료 없음: " + ", ".join(missing))
         if none_here:
             text = " · ".join(self.none_here_text(job) for job in none_here)
@@ -643,6 +745,15 @@ class FarmForestController(QtCore.QObject):
         particle = "이" if "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 else "가"
         where = job.get("province_key") or "시도"
         return f"{job['city']}에는 {name}{particle} 없습니다(VWorld {where} 자료에 0건, 지정된 구역 없음)"
+
+    def _warn_jimok_district(self, checked=True):
+        if not checked or self._selected_city():
+            return
+        if theme.province_can_split(self.province_combo.currentData()):
+            text = "지목은 시군구 단위로만 제공합니다(연속지적도가 시군구 파일). 시군구를 선택하세요."
+        else:
+            text = "지목은 시군구 단위 연속지적도로 만들어서 특별시·광역시·세종(시도 전체)에서는 쓸 수 없습니다."
+        self._set_status(text, self.COLOR_WARN)
 
     def _jimok_wanted(self):
         return any(box.isChecked() for box in getattr(self, "jimok_checkboxes", {}).values())

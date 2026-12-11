@@ -14,6 +14,7 @@ MAIN_TAB_BUTTONS = (
     ("btn_tab_river", "tab_river"),
     ("btn_tab_road", "tab_road"),
     ("btn_tab_topo_map", "tab_topo_map"),
+    ("btn_tab_zone_report", "tab_zone_report"),
     ("btn_tab_settings", "tab_settings"),
 )
 
