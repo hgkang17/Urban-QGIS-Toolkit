@@ -305,6 +305,9 @@ def _prop(props, name):
     return None
 
 
+UNCLASSIFIED_NAME = "미분류"
+
+
 def plan_class(props, field):
     from .dict_DB import kcode_dict, kcode_dict_Reverse
 
@@ -312,7 +315,10 @@ def plan_class(props, field):
         name = _prop(props, "uname") or ""
         return kcode_dict_Reverse.get(name, ""), name
     code = _prop(props, "atrb_se") or ""
-    return code, kcode_dict.get(code, "") or _prop(props, "dgm_nm") or code
+    name = kcode_dict.get(code, "") or _prop(props, "dgm_nm") or code
+    if "?" in name or "\ufffd" in name:
+        name = UNCLASSIFIED_NAME
+    return code, name
 
 
 def plan_color(code, name):
@@ -347,7 +353,7 @@ def plan_symbol(code, name):
                 return symbol
         except Exception:
             pass
-    return QgsFillSymbol.createSimple({"color": stable_color(name or code or "?"), "outline_color": "#606060",
+    return QgsFillSymbol.createSimple({"color": "0,0,0,0", "style": "no", "outline_color": "230,0,0,255",
                                        "outline_width": "0.15"})
 
 
@@ -416,7 +422,7 @@ def zoning_stamp_labeling():
     box.setSizeType(QgsTextBackgroundSettings.SizeType.SizeBuffer)
     box.setSize(QtCore.QSizeF(1.2, 0.6))
     box.setSizeUnit(Qgis.RenderUnit.Millimeters)
-    box.setFillColor(QtGui.QColor(255, 255, 255))
+    box.setFillColor(QtGui.QColor(0, 0, 0, 0))
     box.setStrokeColor(QtGui.QColor(0, 0, 0))
     box.setStrokeWidth(0.26)
     box.setStrokeWidthUnit(Qgis.RenderUnit.Millimeters)
@@ -434,7 +440,7 @@ def road_stamp_labeling():
     marker = QgsMarkerSymbol()
     marker.deleteSymbolLayer(0)
     circle = QgsSimpleMarkerSymbolLayer()
-    circle.setColor(QtGui.QColor(255, 255, 255))
+    circle.setColor(QtGui.QColor(0, 0, 0, 0))
     circle.setStrokeColor(QtGui.QColor("blue"))
     marker.appendSymbolLayer(circle)
     bar = QgsSimpleMarkerSymbolLayer()

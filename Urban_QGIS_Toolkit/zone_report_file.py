@@ -18,6 +18,7 @@ from qgis.core import (
     QgsFeatureRequest,
     QgsField,
     QgsFillSymbol,
+    QgsSimpleFillSymbolLayer,
     QgsGeometry,
     QgsLayoutFrame,
     QgsLayoutItemLabel,
@@ -389,11 +390,19 @@ def zone_outline_layer(zone, crs, gpkg_path, title):
     layer = save_vector_result(pieces, {}, crs, gpkg_path, "zone", title)
     symbol = QgsFillSymbol.createSimple({
         "color": "0,0,0,0",
+        "outline_color": "255,255,255,255",
+        "outline_width": "1.0",
+        "outline_width_unit": "MM",
+        "outline_style": "solid",
+    })
+    symbol.appendSymbolLayer(QgsSimpleFillSymbolLayer.create({
+        "color": "0,0,0,0",
+        "style": "no",
         "outline_color": "230,0,0,255",
         "outline_width": "0.5",
         "outline_width_unit": "MM",
-        "outline_style": "dash",
-    })
+        "outline_style": "dash dot dot",
+    }))
     layer.setRenderer(QgsSingleSymbolRenderer(symbol))
     return layer
 
@@ -959,11 +968,11 @@ def add_map_decorations(layout, map_item):
 
     try:
         arrow = QgsLayoutItemPicture(layout)
-        arrow.setPicturePath(":/images/north_arrows/layout_default_north_arrow.svg")
+        arrow.setPicturePath(os.path.join(os.path.dirname(__file__), "icons", "north_circle.svg"))
         arrow.setLinkedMap(map_item)
         layout.addLayoutItem(arrow)
-        arrow.attemptMove(QgsLayoutPoint(MAP_X + MAP_W - 12, MAP_Y + 3, Qgis.LayoutUnit.Millimeters))
-        arrow.attemptResize(QgsLayoutSize(9, 13, Qgis.LayoutUnit.Millimeters))
+        arrow.attemptMove(QgsLayoutPoint(MAP_X + MAP_W - 13, MAP_Y + 3, Qgis.LayoutUnit.Millimeters))
+        arrow.attemptResize(QgsLayoutSize(10, 12, Qgis.LayoutUnit.Millimeters))
     except Exception as error:
         print(f"[종합분석] 방위표 실패: {error}")
     try:
@@ -1070,9 +1079,9 @@ def build_atlas_layout(project, layout_name, zone_title, results, view, crs, mad
     for number, result in enumerate(results, start=1):
         add_page_table(layout, result, number)
         legend_layers = result.get("legend_layers") or []
-        if legend_layers:
+        if legend_layers and result.get("kind") != "plan":
             try:
-                add_page_legend(layout, map_item, legend_layers, number, show_names=result.get("kind") == "plan")
+                add_page_legend(layout, map_item, legend_layers, number, show_names=False)
             except Exception as error:
                 print(f"[종합분석] 범례 실패({result['title']}): {error}")
 
