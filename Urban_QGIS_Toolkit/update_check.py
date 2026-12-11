@@ -8,12 +8,31 @@ from qgis.core import Qgis, QgsMessageLog, QgsNetworkAccessManager
 from qgis.PyQt.QtCore import QTimer, QUrl
 from qgis.PyQt.QtNetwork import QNetworkReply, QNetworkRequest
 from qgis.PyQt.QtWidgets import QMessageBox, QProgressDialog, QPushButton
-from qgis.utils import pluginMetadata
 
 PLUGIN_FOLDER = "Urban_QGIS_Toolkit"
 REPOSITORY_XML = "https://raw.githubusercontent.com/hgkang17/Urban-QGIS-Toolkit/main/plugins.xml"
 UPGRADEABLE_TAB = 3
 LOG_TAG = "Urban QGIS Toolkit"
+
+_declined_versions = set()
+_state = {"busy": False}
+
+
+def installed_version(plugin_dir):
+    folder = os.path.basename(os.path.normpath(plugin_dir))
+    if folder != PLUGIN_FOLDER:
+        return f"개발본 ({folder})"
+    import configparser
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(os.path.join(plugin_dir, "metadata.txt"), encoding="utf-8")
+        return parser.get("general", "version", fallback="?")
+    except (configparser.Error, OSError):
+        return "?"
+
+
+def _inform(iface, text):
+    QMessageBox.information(iface.mainWindow(), LOG_TAG, text)
 
 
 def _version_tuple(text):
@@ -106,6 +125,7 @@ def _download_update(iface, url, latest):
     request.setAttribute(QNetworkRequest.Attribute.CacheLoadControlAttribute,
                          QNetworkRequest.CacheLoadControl.AlwaysNetwork)
     reply = QgsNetworkAccessManager.instance().get(request)
+    _state["busy"] = True
 
     progress = QProgressDialog(f"{LOG_TAG} {latest} 받는 중…", "취소", 0, 0, iface.mainWindow())
     progress.setWindowTitle(LOG_TAG)
@@ -119,6 +139,7 @@ def _download_update(iface, url, latest):
             progress.setValue(received)
 
     def on_finished():
+        _state["busy"] = False
         cancelled = progress.wasCanceled()
         progress.close()
         progress.deleteLater()
@@ -159,6 +180,7 @@ def _ask_update(iface, installed, latest, url):
         QMessageBox.StandardButton.Yes,
     )
     if answer != QMessageBox.StandardButton.Yes:
+        _declined_versions.add(latest)
         return None
     if not url:
         _open_plugin_manager()
@@ -166,32 +188,47 @@ def _ask_update(iface, installed, latest, url):
     return _download_update(iface, url, latest)
 
 
-def handle_repository_xml(iface, installed, xml_bytes):
+def handle_repository_xml(iface, installed, xml_bytes, manual=False):
     latest, url = _latest_info(xml_bytes)
     if latest and _version_tuple(latest) > _version_tuple(installed):
-        return _ask_update(iface, installed, latest, url)
+        if manual or latest not in _declined_versions:
+            return _ask_update(iface, installed, latest, url)
+        return None
+    if manual:
+        _inform(iface, f"최신 버전입니다. (현재 {installed}, 최신 {latest or '확인 불가'})")
     return None
 
 
-def check_for_update(iface, plugin_dir):
+def check_for_update(iface, plugin_dir, manual=False):
     folder = os.path.basename(os.path.normpath(plugin_dir))
     if folder != PLUGIN_FOLDER:
+        if manual:
+            _inform(iface, "개발본(K_Auto)은 자동 업데이트하지 않습니다.\n배포본(Urban_QGIS_Toolkit)에서만 확인합니다.")
+        return None
+    if _state["busy"]:
+        if manual:
+            _inform(iface, "이미 업데이트를 확인하거나 받는 중입니다.")
         return None
 
-    installed = pluginMetadata(folder, "version")
+    installed = installed_version(plugin_dir)
     request = QNetworkRequest(QUrl(REPOSITORY_XML))
     request.setAttribute(QNetworkRequest.Attribute.CacheLoadControlAttribute,
                          QNetworkRequest.CacheLoadControl.AlwaysNetwork)
     reply = QgsNetworkAccessManager.instance().get(request)
+    _state["busy"] = True
     holder = {}
 
     def on_finished():
+        _state["busy"] = False
         try:
             if reply.error() != QNetworkReply.NetworkError.NoError:
                 QgsMessageLog.logMessage(f"업데이트 확인 실패: {reply.errorString()}", LOG_TAG, Qgis.MessageLevel.Info)
+                if manual:
+                    _inform(iface, f"업데이트 확인 실패: {reply.errorString()}")
                 return
             xml_bytes = bytes(reply.readAll())
-            QTimer.singleShot(0, lambda: holder.update(download=handle_repository_xml(iface, installed, xml_bytes)))
+            QTimer.singleShot(0, lambda: holder.update(
+                download=handle_repository_xml(iface, installed, xml_bytes, manual)))
         except Exception as error:
             QgsMessageLog.logMessage(f"업데이트 확인 중 오류: {error}", LOG_TAG, Qgis.MessageLevel.Warning)
         finally:

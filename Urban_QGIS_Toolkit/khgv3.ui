@@ -12574,6 +12574,75 @@ QCheckBox::indicator:checked {
              </widget>
             </item>
             <item>
+             <!-- 2026-12-11 '버전명을 설정에 보이게하고 업데이트 확인 버튼': 글자는 main.py 가 채움 -->
+             <widget class="QGroupBox" name="groupBox_version">
+              <property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+              <property name="styleSheet">
+               <string notr="true">QGroupBox {
+    background-color: rgb(255, 255, 255);
+    border: 1px solid rgb(200, 200, 210);
+    border-radius: 10px;
+    padding: 0px 0px;
+}</string>
+              </property>
+              <property name="title"><string /></property>
+              <layout class="QVBoxLayout" name="verticalLayout_version">
+               <property name="spacing"><number>4</number></property>
+               <item>
+                <widget class="QLabel" name="label_version_title">
+                 <property name="font"><font><family>Noto Sans KR</family><weight>75</weight><bold>true</bold></font></property>
+                 <property name="styleSheet"><string notr="true">QLabel { color: rgb(85, 93, 109); padding-left: 4px; }</string></property>
+                 <property name="text"><string>플러그인 정보</string></property>
+                </widget>
+               </item>
+               <item>
+                <layout class="QHBoxLayout" name="horizontalLayout_version">
+                 <item>
+                  <widget class="QLabel" name="label_plugin_version">
+                   <property name="styleSheet"><string notr="true">QLabel { padding-left: 4px; }</string></property>
+                   <property name="text"><string>현재 버전</string></property>
+                  </widget>
+                 </item>
+                 <item>
+                  <spacer name="horizontalSpacer_version">
+                   <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                   <property name="sizeHint"><size><width>0</width><height>0</height></size></property>
+                  </spacer>
+                 </item>
+                 <item>
+                  <widget class="QPushButton" name="btn_check_update">
+                   <property name="minimumSize"><size><width>90</width><height>24</height></size></property>
+                   <property name="maximumSize"><size><width>90</width><height>24</height></size></property>
+                   <property name="font"><font><family>Noto Sans KR Medium</family><weight>50</weight><bold>false</bold></font></property>
+                   <property name="toolTip"><string>GitHub 에서 새 버전이 있는지 확인하고, 있으면 바로 업데이트합니다(QGIS 재시작 필요 없음).</string></property>
+                   <property name="styleSheet">
+                    <string notr="true">/* 2026-12-11 업데이트 확인 버튼: 로그인 버튼과 같은 모양 */
+QPushButton {
+    color: rgb(255, 255, 255);
+    background-color:  rgb(42,120,214);
+    border: 1px solid rgb(255, 255, 255);
+    border-radius: 10px;
+    padding: 1px 1px;
+}
+QPushButton:hover {
+    background-color: rgb(109, 167, 242,0.8);
+}
+QPushButton:pressed {
+    background-color: rgb(160, 196, 242);
+    border: 2px solid rgb(50, 50, 50);
+    padding-left: 3px;
+    padding-top: 3px;
+}</string>
+                   </property>
+                   <property name="text"><string>업데이트 확인</string></property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+              </layout>
+             </widget>
+            </item>
+            <item>
              <spacer name="verticalSpacer_settings">
               <property name="orientation">
                <enum>Qt::Vertical</enum>

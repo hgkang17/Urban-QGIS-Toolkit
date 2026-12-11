@@ -751,15 +751,13 @@ class ZoneAutoPipeline(QtCore.QObject):
             self._next()
             return
         gpkg = os.path.join(self.folder, "관리계획.gpkg")
-        area = QgsGeometry.unaryUnion(self.region_shapes) if self.region_shapes else self.view_4326
-        if area is None or area.isEmpty():
-            area = self.view_4326
+        area = self.view_4326
         for theme_key, title, codes, field in PLAN_THEMES:
             if self.cancelled:
                 break
             features = []
             for code in codes:
-                self.report(None, f"관리계획: {title} 받는 중... ({code}, 시군구 전체)")
+                self.report(None, f"관리계획: {title} 받는 중... ({code})")
                 QtWidgets.QApplication.processEvents()
                 try:
                     features += self._threaded(fetch_cadastral_features, key, area, self.fetch, code=code)

@@ -52,7 +52,7 @@ from .Simple_search_file import (
     open_simple_search,
 )
 from .labe_file import label_buffer
-from .update_check import check_for_update
+from .update_check import check_for_update, installed_version
 from .tree_search_filter import RecursiveFilterProxyModel
 from .jibun_export_file import setup_spatial_tools_tab
 from .continuous_theme_file import setup_continuous_theme_tab
@@ -309,6 +309,10 @@ class GuiDockWidget(QDockWidget):
         self.progressBar.valueChanged.connect(self._update_progress_percent)
 
         self.btn_clear_log.clicked.connect(self.log.clear)
+        self.label_plugin_version.setText(f"현재 버전  {installed_version(cmd_folder)}")
+        self.update_manual_reply = None
+        self.btn_check_update.clicked.connect(
+            lambda: setattr(self, "update_manual_reply", check_for_update(self.iface, cmd_folder, manual=True)))
         self.log_stream = LogStream()
         self.log_stream.textWritten.connect(self._append_log_line)
         sys.stdout = self.log_stream
@@ -650,6 +654,7 @@ class kAutoLoaderPlugin:
 
         if not self.pluginIsActive:
             self.pluginIsActive = True
+            self.update_reply = check_for_update(self.iface, cmd_folder)
 
             if self.dockwidget is None:
                 self.dockwidget = GuiDockWidget(self.iface, self.iface.mainWindow())
