@@ -13,7 +13,8 @@ POSSESSION_MAX_PAGES_PER_QUERY = 100
 PRIVATE_OWNER_CODES = {"0", "1", "3", "6", "7", "8", "9"}
 NATIONAL_OWNER_CODES = {"2"}
 PUBLIC_OWNER_CODES = {"4", "5"}
-OWNER_CATEGORY_ORDER = ("사유지", "국유지", "공유지", "미분류")
+MIXED_OWNER = "혼합"
+OWNER_CATEGORY_ORDER = ("사유지", "국유지", "공유지", MIXED_OWNER, "미분류")
 PRIVATE_OWNER_NAMES = {
     "일본인",
     "창씨명등",
@@ -44,6 +45,13 @@ def classify_owner_value(value):
     text = str(value or "").strip()
     if not text:
         return "미분류"
+    if text == MIXED_OWNER:
+        return MIXED_OWNER
+    if "/" in text:
+        kinds = {classify_owner_value(part) for part in text.split("/") if part.strip()} - {"미분류"}
+        if len(kinds) > 1:
+            return MIXED_OWNER
+        return kinds.pop() if kinds else "미분류"
 
     code_match = re.match(r"^0?([0-9])$", text)
     if code_match:
@@ -77,6 +85,33 @@ def classify_owner_value(value):
     if "사유" in normalized or normalized in PRIVATE_OWNER_NAMES:
         return "사유지"
     return "미분류"
+
+
+LEDGER_OWNER_NAMES = {
+    "01": "개인", "02": "국유지", "03": "외국인, 외국공공기관", "04": "시, 도유지", "05": "군유지",
+    "06": "법인", "07": "종중", "08": "종교단체", "09": "기타단체",
+}
+
+
+def ledger_owner_rows(found, base_date=""):
+    rows = {}
+    for pnu, values in found.items():
+        code, shares = values[0], values[1]
+        name = LEDGER_OWNER_NAMES.get(code, f"코드 {code}" if code else "미상")
+        try:
+            share_count = int(shares or 0)
+        except ValueError:
+            share_count = 0
+        rows[pnu] = {
+            "PNU": pnu,
+            "소유구분코드": code,
+            "소유구분": f"{name} (공유인 {share_count})" if share_count > 0 else name,
+            "소유대분류": classify_owner_category(code, name),
+            "기준연월": base_date,
+            "자료기준일": base_date,
+            "조회건수": 1,
+        }
+    return rows
 
 
 def sort_owner_categories(values):
@@ -239,12 +274,21 @@ def fetch_possession_records(
 
 def aggregate_possession_records(records, target_pnus):
     targets = {normalize_pnu(pnu) for pnu in target_pnus} - {""}
+    latest = {}
+    for record in records:
+        if isinstance(record, dict):
+            pnu = normalize_pnu(record.get("pnu"))
+            month = str(record.get("stdrYm") or "").strip()
+            if pnu and month > latest.get(pnu, ""):
+                latest[pnu] = month
     buckets = {}
     for record in records:
         if not isinstance(record, dict):
             continue
         pnu = normalize_pnu(record.get("pnu"))
         if not pnu or pnu not in targets:
+            continue
+        if latest.get(pnu) and str(record.get("stdrYm") or "").strip() != latest[pnu]:
             continue
         bucket = buckets.setdefault(
             pnu,
@@ -276,11 +320,13 @@ def aggregate_possession_records(records, target_pnus):
     for pnu, bucket in buckets.items():
         names = sorted(bucket["names"])
         codes = sorted(bucket["codes"])
+        kinds = bucket["categories"] - {"미분류"} or bucket["categories"]
+        category = next(iter(kinds)) if len(kinds) == 1 else MIXED_OWNER
         aggregated[pnu] = {
             "PNU": pnu,
             "소유구분코드": " / ".join(codes),
             "소유구분": " / ".join(names) or "코드 " + " / ".join(codes),
-            "소유대분류": " / ".join(sort_owner_categories(bucket["categories"])),
+            "소유대분류": category,
             "기준연월": " / ".join(sorted(bucket["months"])),
             "자료기준일": " / ".join(sorted(bucket["updated_dates"])),
             "조회건수": bucket["record_count"],

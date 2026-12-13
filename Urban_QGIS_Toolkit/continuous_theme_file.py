@@ -546,11 +546,14 @@ def vworld_ready(iface, dock_widget, root):
         return False
     if not check_playwright_installed(iface):
         return False
-    if not getattr(dock_widget, "vworld_context", None):
+    from .vworld_login import ensure_vworld_login
+
+    logged_in, reason = ensure_vworld_login(dock_widget)
+    if not logged_in:
         QtWidgets.QMessageBox.warning(
             dock_widget,
             "브이월드 로그인 필요",
-            "설정 탭에서 브이월드 로그인을 먼저 해 주세요.",
+            f"설정 탭에서 브이월드 로그인을 먼저 해 주세요.\n({reason})",
         )
         return False
     return True

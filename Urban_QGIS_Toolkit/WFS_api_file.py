@@ -42,7 +42,9 @@ def _save_layer_as_shp(vlayer, layer_name):
     project = QgsProject.instance()
     home_path = project.homePath()
     if not home_path:
-        home_path = os.path.join(os.path.expanduser("~"), "Desktop")
+        from .utils import data_desktop_folder
+
+        home_path = data_desktop_folder()
 
     shp_dir = os.path.join(home_path, "shp_api")
     os.makedirs(shp_dir, exist_ok=True)
@@ -154,7 +156,7 @@ def _build_wfs_native_renderer(vlayer, target_value, category_found):
             "color": "255,255,255,0",
             "style": "no",
             "outline_color": "255,0,0,255",
-            "outline_width": "0.26",
+            "outline_width": "0.15",
             "outline_style": "solid",
         }
         build_symbol_from_style(other_symbol, unregistered_style, registry)
@@ -190,6 +192,7 @@ def _build_wfs_native_renderer(vlayer, target_value, category_found):
     from qgis.core import QgsSimpleFillSymbolLayer
     s_layer = QgsSimpleFillSymbolLayer()
     s_layer.setColor(random_color)
+    s_layer.setStrokeWidth(0.15)
     symbol.appendSymbolLayer(s_layer)
     vlayer.setRenderer(QgsSingleSymbolRenderer(symbol))
 

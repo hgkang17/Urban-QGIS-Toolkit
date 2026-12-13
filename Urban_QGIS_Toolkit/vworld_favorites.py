@@ -2,9 +2,9 @@
 import json
 
 from qgis.core import QgsApplication, QgsSettings
-from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtGui import QStandardItem
-from qgis.PyQt.QtWidgets import QMenu
+from qgis.PyQt.QtCore import QEvent, QObject, QSize, Qt
+from qgis.PyQt.QtGui import QColor, QPainter, QPixmap, QStandardItem
+from qgis.PyQt.QtWidgets import QApplication, QFrame, QGraphicsOpacityEffect, QLabel, QMenu
 
 SETTINGS_KEY = "khg_plugin/vworld_favorites"
 FAVORITES_ROOT_DATA = "vworld_favorites"
@@ -42,6 +42,112 @@ def find_item_by_path(model, path):
     return item
 
 
+class _FavoriteReorder(QObject):
+
+    def __init__(self, favorites):
+        super().__init__(favorites.tree)
+        self.favorites = favorites
+        self.source_row = None
+        self.press_pos = None
+        self.dragging = False
+        viewport = favorites.tree.viewport()
+        self.indicator = QFrame(viewport)
+        self.indicator.setStyleSheet("background-color: rgb(42, 120, 214); border: none;")
+        self.indicator.hide()
+        self.ghost = QLabel(viewport)
+        self.ghost.setStyleSheet(
+            "background-color: rgba(42, 120, 214, 40); border: 1px solid rgb(42, 120, 214);"
+            "border-radius: 4px; padding: 2px 6px; color: rgb(30, 30, 30);")
+        self.ghost.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.ghost.hide()
+
+    def _start_drag(self):
+        item = self.favorites.root.child(self.source_row)
+        icon = item.icon()
+        size = self.favorites.tree.iconSize()
+        if size.width() <= 0:
+            size = QSize(16, 16)
+        pixmap = icon.pixmap(size) if not icon.isNull() else None
+        html = item.text()
+        self.ghost.setText(html)
+        if pixmap is not None and not pixmap.isNull():
+            text_width = self.ghost.fontMetrics().horizontalAdvance(html)
+            height = max(pixmap.height(), self.ghost.fontMetrics().height())
+            canvas = QPixmap(pixmap.width() + 6 + text_width + 2, height)
+            canvas.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(canvas)
+            painter.drawPixmap(0, (height - pixmap.height()) // 2, pixmap)
+            painter.setPen(QColor(30, 30, 30))
+            painter.setFont(self.ghost.font())
+            painter.drawText(pixmap.width() + 6, 0, text_width + 2, height,
+                             int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), html)
+            painter.end()
+            self.ghost.setPixmap(canvas)
+        self.ghost.adjustSize()
+        effect = QGraphicsOpacityEffect(self.ghost)
+        effect.setOpacity(0.85)
+        self.ghost.setGraphicsEffect(effect)
+        self.ghost.show()
+        self.ghost.raise_()
+
+    def _show_motion(self, pos):
+        favorites = self.favorites
+        self.ghost.move(pos.x() + 14, pos.y() - self.ghost.height() // 2)
+        target = favorites.item_at(pos)
+        rect = None
+        if favorites.is_favorite_item(target) and target.row() != self.source_row:
+            rect = favorites.tree.visualRect(favorites.proxy.mapFromSource(target.index()))
+            y = rect.bottom() if target.row() > self.source_row else rect.top()
+        elif target is favorites.root and self.source_row != 0:
+            first = favorites.root.child(0)
+            rect = favorites.tree.visualRect(favorites.proxy.mapFromSource(first.index()))
+            y = rect.top()
+        if rect is None:
+            self.indicator.hide()
+            return
+        self.indicator.setGeometry(rect.left(), y - 1, max(40, favorites.tree.viewport().width() - rect.left() - 4), 3)
+        self.indicator.show()
+        self.indicator.raise_()
+
+    def _stop(self):
+        if self.dragging:
+            QApplication.restoreOverrideCursor()
+        self.indicator.hide()
+        self.ghost.hide()
+        self.source_row, self.press_pos, self.dragging = None, None, False
+
+    def eventFilter(self, watched, event):
+        favorites = self.favorites
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            item = favorites.item_at(event.pos())
+            if favorites.is_favorite_item(item):
+                self.source_row, self.press_pos = item.row(), event.pos()
+            return False
+        if kind == QEvent.Type.MouseMove and self.source_row is not None:
+            if not self.dragging:
+                distance = (event.pos() - self.press_pos).manhattanLength()
+                if distance < QApplication.startDragDistance():
+                    return False
+                self.dragging = True
+                QApplication.setOverrideCursor(Qt.CursorShape.ClosedHandCursor)
+                self._start_drag()
+            self._show_motion(event.pos())
+            return True
+        if kind == QEvent.Type.MouseButtonRelease and self.source_row is not None:
+            dragging, source_row = self.dragging, self.source_row
+            self._stop()
+            if not dragging:
+                return False
+            target = favorites.item_at(event.pos())
+            if favorites.is_favorite_item(target):
+                favorites.move(source_row, target.row())
+            elif target is favorites.root:
+                favorites.move(source_row, 0)
+            return True
+        return False
+
+
 class VWorldFavorites:
 
     def __init__(self, dock):
@@ -61,6 +167,9 @@ class VWorldFavorites:
 
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._show_menu)
+
+        self._reorder = _FavoriteReorder(self)
+        self.tree.viewport().installEventFilter(self._reorder)
 
     def _load(self):
         text = QgsSettings().value(SETTINGS_KEY, "", type=str)
@@ -114,6 +223,22 @@ class VWorldFavorites:
                 self.root.removeRow(row)
                 self._save()
                 return
+
+    def move(self, source_row, target_row):
+        count = self.root.rowCount()
+        if not (0 <= source_row < count) or source_row == target_row:
+            return
+        target_row = max(0, min(target_row, count - 1))
+        items = self.root.takeRow(source_row)
+        self.root.insertRow(target_row, items)
+        self._save()
+        self.tree.setCurrentIndex(self.proxy.mapFromSource(items[0].index()))
+
+    def item_at(self, pos):
+        proxy_index = self.tree.indexAt(pos)
+        if not proxy_index.isValid():
+            return None
+        return self.model.itemFromIndex(self.proxy.mapToSource(proxy_index))
 
     def expand(self):
         self.tree.expand(self.proxy.mapFromSource(self.root.index()))

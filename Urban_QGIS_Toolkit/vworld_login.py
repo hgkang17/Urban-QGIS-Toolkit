@@ -224,7 +224,20 @@ def _plain_text(html_text):
     return re.sub(r"<[^>]+>", "", text).strip()
 
 
-def vworld_backend_login(dock_widget):
+def vworld_backend_login(dock_widget, callback=None, quiet=False):
+    waiters = getattr(dock_widget, "_vworld_login_waiters", None)
+    if waiters is not None:
+        if callback is not None:
+            waiters.append(callback)
+        return
+    dock_widget._vworld_login_waiters = [callback] if callback is not None else []
+
+    def finish(ok, reason=""):
+        waiting = getattr(dock_widget, "_vworld_login_waiters", None) or []
+        dock_widget._vworld_login_waiters = None
+        for waiter in waiting:
+            waiter(ok, reason)
+
     user_id = ""
     user_pw = ""
     if hasattr(dock_widget, 'input_id'):
@@ -233,7 +246,9 @@ def vworld_backend_login(dock_widget):
         user_pw = dock_widget.input_pw.text().strip()
 
     if not user_id or not user_pw:
-        QtWidgets.QMessageBox.warning(dock_widget, "경고", "플러그인 창에 아이디와 비밀번호를 입력해 주세요.")
+        if not quiet:
+            QtWidgets.QMessageBox.warning(dock_widget, "경고", "플러그인 창에 아이디와 비밀번호를 입력해 주세요.")
+        finish(False, "설정 탭에 브이월드 아이디와 비밀번호를 입력해 주세요.")
         return
 
     if hasattr(dock_widget, 'Vworld_status'):
@@ -247,6 +262,7 @@ def vworld_backend_login(dock_widget):
         except ImportError:
             if hasattr(dock_widget, 'Vworld_status'):
                 dock_widget.Vworld_status.setText("Playwright 미설치")
+            finish(False, "Playwright 가 설치되어 있지 않습니다.")
             return
 
         browser = None
@@ -354,7 +370,7 @@ def vworld_backend_login(dock_widget):
                     dock_widget.Vworld_status.setStyleSheet("color: red; font-weight: bold;")
 
         except Exception as err:
-            print(f"[ERROR] 백그라운드 로그인 실패: {err}")
+            print(f"[ERROR] 백그라운드 로그인 실패: {str(err).strip().splitlines()[0] if str(err).strip() else err}")
             if hasattr(dock_widget, 'Vworld_status'):
                 dock_widget.Vworld_status.setText("로그인 실패")
                 dock_widget.Vworld_status.setStyleSheet("color: red;")
@@ -365,16 +381,44 @@ def vworld_backend_login(dock_widget):
                     await browser.close()
                 except Exception:
                     pass
+            status = dock_widget.Vworld_status.text() if hasattr(dock_widget, 'Vworld_status') else ""
+            finish(login_ok, "" if login_ok else (status or "브이월드 로그인 실패"))
 
     try:
         loop = asyncio.get_event_loop()
-        if loop.is_running():
-            loop.create_task(_run_login_only())
-        else:
-            loop.run_until_complete(_run_login_only())
+        loop.create_task(_run_login_only())
+        if not loop.is_running():
             _ensure_playwright_event_pump(dock_widget, loop)
     except Exception as e:
         print(f"[ERROR] 루프 예외: {e}")
+        finish(False, f"로그인을 시작하지 못했습니다: {e}")
+
+
+def ensure_vworld_login(dock_widget, timeout=120):
+    import time
+
+    if getattr(dock_widget, "vworld_context", None):
+        return True, ""
+    user_id = dock_widget.input_id.text().strip() if hasattr(dock_widget, "input_id") else ""
+    user_pw = dock_widget.input_pw.text().strip() if hasattr(dock_widget, "input_pw") else ""
+    if not user_id or not user_pw:
+        return False, "설정 탭에 브이월드 아이디·비밀번호가 없습니다."
+    state = {}
+    print("[브이월드] 로그인이 필요해 저장된 아이디로 자동 로그인합니다...")
+    QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+    try:
+        vworld_backend_login(dock_widget, callback=lambda ok, reason: state.update(ok=ok, reason=reason), quiet=True)
+        deadline = time.monotonic() + timeout
+        while "ok" not in state and time.monotonic() < deadline:
+            QtWidgets.QApplication.processEvents()
+            time.sleep(0.02)
+    finally:
+        QtWidgets.QApplication.restoreOverrideCursor()
+    ok = bool(state.get("ok")) and bool(getattr(dock_widget, "vworld_context", None))
+    if ok:
+        print("[OK] 브이월드 자동 로그인 완료")
+        return True, ""
+    return False, state.get("reason") or "브이월드 자동 로그인이 시간 안에 끝나지 않았습니다."
 
 
 def vworld_backend_search(
@@ -515,10 +559,8 @@ def vworld_backend_search(
 
     try:
         loop = asyncio.get_event_loop()
-        if loop.is_running():
-            loop.create_task(_run_search_process())
-        else:
-            loop.run_until_complete(_run_search_process())
+        loop.create_task(_run_search_process())
+        if not loop.is_running():
             _ensure_playwright_event_pump(dock_widget, loop)
     except Exception as e:
         print(f"[ERROR] 루프 예외: {e}")
@@ -606,11 +648,12 @@ def vworld_download_named_file(
     completed_callback=None,
     failed_callback=None,
 ):
-    if not getattr(dock_widget, "vworld_context", None):
+    logged_in, reason = ensure_vworld_login(dock_widget)
+    if not logged_in:
         QtWidgets.QMessageBox.warning(
             dock_widget,
             "브이월드 로그인 필요",
-            "먼저 VWorld API 호출 탭에서 브이월드 로그인을 진행해 주세요.",
+            f"설정 탭에서 브이월드 로그인을 먼저 해 주세요.\n({reason})",
         )
         return False
 
@@ -1055,10 +1098,16 @@ def vworld_download_matching_file(
 
     def report(**result):
         progress["phase"] = "done"
+        if result.get("error"):
+            from .error_text import explain, humanize
+
+            if explain(result["error"]):
+                print(f"[브이월드] 받기 오류 원문: {result['error']}")
+                result["error"] = humanize(result["error"], 400)
         if result_callback is not None:
             result_callback(result)
 
-    if not getattr(dock_widget, "vworld_context", None):
+    if not ensure_vworld_login(dock_widget)[0]:
         report(status="failed", error="브이월드 로그인이 필요합니다.")
         return False
 

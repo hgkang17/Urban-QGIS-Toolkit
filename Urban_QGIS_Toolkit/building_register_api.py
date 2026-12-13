@@ -1,5 +1,6 @@
 
 import json
+import os
 import re
 import threading
 import time
@@ -332,6 +333,104 @@ def fetch_many(key, pnus, cancel_event=None, progress=None, workers=WORKERS):
         cancelled.stats = stats
         raise cancelled
     return results, errors, stats
+
+
+CACHE_DAYS = 3
+CACHE_FOLDER_NAME = "●건축물대장 조회(3일 보관)"
+
+
+def _cache_path(folder, dong):
+    return os.path.join(folder, f"{dong}.json")
+
+
+def _read_cache_file(path):
+    try:
+        with open(path, encoding="utf-8") as file:
+            data = json.load(file)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def cache_purge(folder, days=CACHE_DAYS):
+    if not folder or not os.path.isdir(folder):
+        return 0
+    limit = time.time() - days * 86400
+    removed = 0
+    for name in os.listdir(folder):
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(folder, name)
+        data = _read_cache_file(path)
+        kept = {pnu: entry for pnu, entry in data.items()
+                if isinstance(entry, dict) and float(entry.get("t", 0)) >= limit}
+        removed += len(data) - len(kept)
+        try:
+            if not kept:
+                os.remove(path)
+            elif len(kept) != len(data):
+                with open(path, "w", encoding="utf-8") as file:
+                    json.dump(kept, file, ensure_ascii=False)
+        except OSError:
+            pass
+    return removed
+
+
+def cache_load(folder, pnus, days=CACHE_DAYS):
+    if not folder or not os.path.isdir(folder):
+        return {}
+    limit = time.time() - days * 86400
+    by_dong = {}
+    for pnu in pnus:
+        by_dong.setdefault(pnu[:10], []).append(pnu)
+    found = {}
+    for dong, members in by_dong.items():
+        data = _read_cache_file(_cache_path(folder, dong))
+        for pnu in members:
+            entry = data.get(pnu)
+            if isinstance(entry, dict) and float(entry.get("t", 0)) >= limit and isinstance(entry.get("items"), list):
+                found[pnu] = entry["items"]
+    return found
+
+
+def cache_save(folder, results):
+    if not folder or not results:
+        return
+    os.makedirs(folder, exist_ok=True)
+    now = time.time()
+    by_dong = {}
+    for pnu, items in results.items():
+        by_dong.setdefault(pnu[:10], {})[pnu] = {"t": now, "items": items}
+    for dong, entries in by_dong.items():
+        path = _cache_path(folder, dong)
+        data = _read_cache_file(path)
+        data.update(entries)
+        try:
+            with open(path, "w", encoding="utf-8") as file:
+                json.dump(data, file, ensure_ascii=False)
+        except OSError as error:
+            print(f"[건축물대장] 조회 결과 보관 실패({dong}): {error}")
+
+
+def fetch_many_cached(key, pnus, cache_dir, cancel_event=None, progress=None, workers=WORKERS):
+    pnus = sorted(set(pnus))
+    if not cache_dir:
+        return fetch_many(key, pnus, cancel_event, progress, workers)
+    cache_purge(cache_dir)
+    cached = cache_load(cache_dir, pnus)
+    rest = [pnu for pnu in pnus if pnu not in cached]
+    try:
+        results, errors, stats = fetch_many(key, rest, cancel_event, progress, workers) if rest else (
+            {}, {}, {"calls": 0, "bulk_dongs": 0, "bulk_pages": 0, "single_parcels": 0, "dongs": 0})
+    except (BuildingRegisterError, BuildingRegisterCancelled) as error:
+        partial = getattr(error, "partial", None)
+        if partial is not None:
+            cache_save(cache_dir, partial[0])
+            error.partial = ({**cached, **partial[0]}, partial[1])
+        raise
+    cache_save(cache_dir, results)
+    stats["cached_parcels"] = len(cached)
+    return {**cached, **results}, errors, stats
 
 
 def _clean(value, kind):

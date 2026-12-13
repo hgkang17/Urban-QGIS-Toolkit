@@ -38,7 +38,7 @@ from .WFS_api_file import (
 )
 from .dict_DB import tree_structure, group_data, wfs_tree_structure
 from .dict_DB import URBAN_PLAN_GROUP_ORDER, WFS_URBAN_PLAN_GROUP_ORDER
-from .utils import ordered_group, sort_ordered_groups, allow_key_copy
+from .utils import ordered_group, sort_ordered_groups, allow_key_copy, apply_ui_font
 from .Vworld_sate_file import load_vworld_satellite
 from .zoom_file import activate_drag_zoom
 from .city_zoom_file import show_city_menu
@@ -63,6 +63,7 @@ from .topo_map_file import setup_topo_map_tab
 from .ecvam_file import setup_ecvam
 from .building_register_file import setup_building_register_tab
 from .building_classify_file import setup_building_classify
+from .section_tab_file import setup_section_tab
 from .zone_report_file import setup_zone_report
 from .region_search import install_region_search
 from .wheel_guard import block_combo_wheel, use_styled_combo_items
@@ -119,6 +120,7 @@ class GuiDockWidget(QDockWidget):
         self.building_register_controller = setup_building_register_tab(self.iface, self)
         self.building_classify_controller = setup_building_classify(self.iface, self)
         self.zone_report_controller = setup_zone_report(self.iface, self)
+        self.section_controller = setup_section_tab(self.iface, self)
         self.region_searches = install_region_search(self)
         self.tab_height_fitter = fit_tab_heights(self)
         self.combo_wheel_guard = block_combo_wheel(self)
@@ -334,6 +336,16 @@ class GuiDockWidget(QDockWidget):
         self.treeView.expanded.connect(self._on_tree_item_expanded)
         self.treeView.collapseAll()
         self.tree_favorites.expand()
+        QTimer.singleShot(0, self._fit_tree_to_utility_tab)
+        self.visibilityChanged.connect(lambda visible: visible and QTimer.singleShot(0, self._fit_tree_to_utility_tab))
+        if hasattr(self, "tabWidget"):
+            self.tabWidget.currentChanged.connect(
+                lambda _index: self.tabWidget.currentWidget() is getattr(self, "tab_2", None)
+                and self._fit_tree_to_utility_tab())
+        from .main_tab_buttons import MAIN_TAB_BUTTONS
+        apply_ui_font(self, keep=[getattr(self, name) for name, _page in MAIN_TAB_BUTTONS if hasattr(self, name)])
+        if getattr(self, "tab_height_fitter", None) is not None:
+            self.tab_height_fitter.schedule_fit()
 
     def eventFilter(self, watched, event):
             checkbox = getattr(self, "_checkbox_label_targets", {}).get(watched)
@@ -392,6 +404,17 @@ class GuiDockWidget(QDockWidget):
             self.treeView.collapseAll()
             self.tree_favorites.expand()
             self.btn_tree_toggle_all.setText("펼치기")
+
+    def _fit_tree_to_utility_tab(self):
+        utility, vworld = getattr(self, "tab", None), getattr(self, "tab_2", None)
+        if utility is None or vworld is None:
+            return
+        if not self.isVisible():
+            return
+        tree = self.treeView
+        tree.setFixedHeight(220)
+        rest = vworld.sizeHint().height() - 220
+        tree.setFixedHeight(max(220, utility.sizeHint().height() - rest))
 
     def _on_tree_item_expanded(self, index):
         if not index.parent().isValid():
@@ -623,6 +646,13 @@ class GuiDockWidget(QDockWidget):
             char_format.setForeground(QColor(255, 255, 255))
 
         cursor.insertText(text, char_format)
+        from .error_text import FAILURE_WORDS, explain
+        meaning = explain(check_text) if FAILURE_WORDS.search(check_text) or "[ERROR]" in check_text else None
+        if meaning:
+            hint_format = QtGui.QTextCharFormat()
+            hint_format.setForeground(QColor(255, 210, 120))
+            cursor.insertBlock(block_format)
+            cursor.insertText(f"↳ {meaning}", hint_format)
 
         if was_at_bottom:
             self.log.setTextCursor(cursor)

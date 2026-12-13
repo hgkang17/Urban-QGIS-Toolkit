@@ -5,6 +5,54 @@ from qgis.PyQt.QtWidgets import QMessageBox, QApplication, QAction
 from qgis.PyQt.QtGui import QKeySequence
 from qgis.PyQt.QtCore import Qt, QObject, QEvent
 
+UI_FONT_FAMILY = "Malgun Gothic"
+UI_BUTTON_FAMILY = "Noto Sans KR"
+
+
+def apply_ui_font(root, keep=()):
+    from qgis.PyQt.QtGui import QFont
+    from qgis.PyQt.QtWidgets import QAbstractButton, QCheckBox, QRadioButton, QTabBar, QWidget
+
+    keep = set(keep)
+    for widget in [root] + root.findChildren(QWidget):
+        font = widget.font()
+        family = font.family()
+        button = widget in keep or isinstance(widget, QTabBar) or (
+            isinstance(widget, QAbstractButton) and not isinstance(widget, (QCheckBox, QRadioButton)))
+        if button:
+            if not family.startswith(UI_BUTTON_FAMILY):
+                font.setFamily(UI_BUTTON_FAMILY)
+        else:
+            font.setFamily(UI_FONT_FAMILY)
+        font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+        widget.setFont(font)
+
+
+def desktop_folder():
+    from qgis.PyQt.QtCore import QStandardPaths
+
+    location = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
+    if location and os.path.isdir(location):
+        return os.path.normpath(location)
+    return os.path.join(os.path.expanduser("~"), "Desktop")
+
+
+def is_in_onedrive(path):
+    folder = os.path.normcase(os.path.abspath(path))
+    for name in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        base = os.environ.get(name)
+        if base and (folder + os.sep).startswith(os.path.normcase(os.path.abspath(base)) + os.sep):
+            return True
+    return False
+
+
+def data_desktop_folder():
+    desktop = desktop_folder()
+    if not is_in_onedrive(desktop):
+        return desktop
+    return os.path.join(os.path.expanduser("~"), "Desktop")
+
+
 def run_installer_background(qgis_path, qgis_version, commands, startupinfo):
     try:
         proc = subprocess.Popen(

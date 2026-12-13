@@ -60,6 +60,8 @@ JIMOK_ITEMS = (
      (("임", "임야"),), "UF801"),
 )
 JIBUN_FIELD_NAMES = ("JIBUN", "지번", "jibun")
+AGRI_CHECKBOX = "cb_farm_jimok_farmland"
+AGRI_FIELD = "농지구분"
 
 CATEGORY_FOLDER = "05. 토지이용규제"
 GROUP_SUFFIX = "농지산지"
@@ -68,6 +70,49 @@ GROUP_SUFFIX = "농지산지"
 SETTINGS = "khg_plugin/"
 AREA_MARGIN = 200
 AREA_MAX_PROVINCES = 3
+
+
+def read_cpg(shp_path):
+    try:
+        with open(os.path.splitext(shp_path)[0] + ".cpg", encoding="ascii", errors="ignore") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
+def copy_cpg(source_shp, target_shp):
+    text = read_cpg(source_shp)
+    target = os.path.splitext(target_shp)[0] + ".cpg"
+    if text:
+        with open(target, "w", encoding="ascii", newline="") as handle:
+            handle.write(text)
+    elif os.path.exists(target):
+        os.remove(target)
+
+
+def _dbf_is_utf8(shp_path, sample=2000):
+    import struct
+
+    try:
+        with open(os.path.splitext(shp_path)[0] + ".dbf", "rb") as handle:
+            header = handle.read(32)
+            records, header_length, record_length = struct.unpack("<IHH", header[4:12])
+            handle.seek(header_length)
+            data = handle.read(record_length * min(records, sample))
+    except (OSError, struct.error):
+        return True
+    try:
+        data.decode("utf-8")
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+def repair_raw_cpg(source_shp, target_shp):
+    source_cpg = read_cpg(source_shp)
+    if source_cpg and read_cpg(target_shp).upper() in ("UTF-8", "UTF8") and source_cpg.upper() not in ("UTF-8", "UTF8") \
+            and not _dbf_is_utf8(target_shp):
+        copy_cpg(source_shp, target_shp)
 
 
 def clip_files_to_rect(shp_paths, output_folder, rect, tag):
@@ -80,6 +125,7 @@ def clip_files_to_rect(shp_paths, output_folder, rect, tag):
         target = os.path.join(output_folder, stem + ".shp")
         empty_marker = os.path.join(output_folder, stem + ".없음")
         if os.path.isfile(target):
+            repair_raw_cpg(shp_path, target)
             clipped.append(target)
             continue
         if os.path.isfile(empty_marker):
@@ -106,26 +152,28 @@ def clip_files_to_rect(shp_paths, output_folder, rect, tag):
             layer_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
             clip.Transform(osr.CoordinateTransformation(area_srs, layer_srs))
         env = clip.GetEnvelope()
-        encoding = "UTF-8"
-        if any(len(name.encode("utf-8", "surrogatepass")) > 10 for name in field_names):
-            encoding = "CP949"
         work_folder = os.path.join(output_folder, ".작업중")
         os.makedirs(work_folder, exist_ok=True)
         work_target = os.path.join(work_folder, stem + ".shp")
-        result = gdal.VectorTranslate(
-            work_target,
-            shp_path,
-            options=gdal.VectorTranslateOptions(
-                format="ESRI Shapefile",
-                spatFilter=[env[0], env[2], env[1], env[3]],
-                clipSrc=clip.ExportToWkt(),
-                layerCreationOptions=[f"ENCODING={encoding}"],
-            ),
-        )
+        gdal.SetThreadLocalConfigOption("SHAPE_ENCODING", "")
+        try:
+            result = gdal.VectorTranslate(
+                work_target,
+                shp_path,
+                options=gdal.VectorTranslateOptions(
+                    format="ESRI Shapefile",
+                    spatFilter=[env[0], env[2], env[1], env[3]],
+                    clipSrc=clip.ExportToWkt(),
+                    layerCreationOptions=["ENCODING="],
+                ),
+            )
+        finally:
+            gdal.SetThreadLocalConfigOption("SHAPE_ENCODING", None)
         if result is None:
             raise RuntimeError(gdal.GetLastErrorMsg() or "범위 자르기 실패")
         count = result.GetLayer(0).GetFeatureCount()
         result = None
+        copy_cpg(shp_path, work_target)
         produced = [name for name in os.listdir(work_folder)
                     if os.path.splitext(name)[0].casefold() == stem.casefold()]
         if count == 0:
@@ -353,6 +401,9 @@ class FarmForestController(QtCore.QObject):
         selector.changed.connect(self._on_range_changed)
         selector.layer_combo.layerChanged.connect(lambda _layer: self.refresh_action())
         self._wheel_guard_zone = block_wheel(self, [selector.layer_combo])
+        agri_box = self.jimok_checkboxes.get(AGRI_CHECKBOX)
+        if agri_box is not None:
+            agri_box.toggled.connect(lambda _checked: self._apply_range_lock())
         self._apply_range_lock()
 
     _area_override = None
@@ -371,6 +422,14 @@ class FarmForestController(QtCore.QObject):
             return
         busy = bool(self._queue) if busy is None else busy
         self.range_selector.apply_ui(busy)
+        district_radio = self.range_selector.radios.get(RANGE_DISTRICT)
+        if district_radio is not None and self._agri_wanted():
+            if district_radio.isChecked():
+                self.range_selector.set_value(RANGE_ZONE)
+            district_radio.setEnabled(False)
+            district_radio.setToolTip("농지 지목(농지법)은 구역계·현재 화면 범위에서만 됩니다(토지(임야)대장을 읽어야 함)")
+        elif district_radio is not None:
+            district_radio.setToolTip("")
         area = self.area_range()
         self.province_combo.setEnabled(not area and not busy)
         self.district_combo.setEnabled(
@@ -713,8 +772,10 @@ class FarmForestController(QtCore.QObject):
             text = f"{text} · {note}"
             if warn and color == self.COLOR_OK:
                 color = self.COLOR_WARN
+        from .error_text import humanize_status
+
         self.status.setStyleSheet(f"color: {color or self.COLOR_HINT};")
-        self.status.setText(text)
+        self.status.setText(humanize_status(text))
 
     def start_download(self, only_missing=False):
         if self._queue:
@@ -1009,8 +1070,10 @@ class FarmForestController(QtCore.QObject):
             return
         if self.area_range():
             zone = self._zone_mode()
-            self._set_status(f"지목은 범위({range_text(zone)}) 연속지적도를 VWorld API 로 받아 만듭니다"
-                             "(설정 탭 VWorld 인증키 필요, 한 번 받으면 폴더에 저장해 다시 씀).")
+            tip = (f"지목은 범위({range_text(zone)})가 걸친 시군구의 VWorld 연속지적도 파일(지적도 도구 탭과 같은 "
+                   "폴더·파일, 받아 둔 파일은 그대로)을 범위로 잘라 만듭니다. 받을 파일이 있으면 브이월드 로그인 필요.")
+            if self.sender() is not None and hasattr(self.sender(), "setToolTip"):
+                self.sender().setToolTip(tip)
             return
         if self._selected_city():
             return
@@ -1027,6 +1090,8 @@ class FarmForestController(QtCore.QObject):
         if not self._jimok_wanted() or self.area_range():
             return []
         _display, folder_names, _theme_tokens, cadastral_tokens, district_key = province
+        if self._agri_wanted():
+            self._notes.append(("농지 지목: 시군구 범위는 전·답·과수원만 — 구거를 소유별로 나누려면 구역계·현재 화면", False))
         if not city:
             self._notes.append(("지목: 연속지적도는 시군구 단위 파일이라 시군구를 골라야 받습니다", True))
             return []
@@ -1064,7 +1129,7 @@ class FarmForestController(QtCore.QObject):
             })
         return jobs
 
-    def _add_jimok_layers(self, group, job, shp_paths):
+    def _add_jimok_layers(self, group, job, shp_paths, skip=()):
         project = QgsProject.instance()
         added = 0
         counts_all = getattr(self, "_jimok_counts", None)
@@ -1078,7 +1143,7 @@ class FarmForestController(QtCore.QObject):
                 continue
             for checkbox_name, title, law, classes, zone_code in JIMOK_ITEMS:
                 box = self.jimok_checkboxes.get(checkbox_name)
-                if box is None or not box.isChecked():
+                if box is None or not box.isChecked() or checkbox_name in skip:
                     continue
                 counts = count_jimok(probe, field, [code for code, _label in classes])
                 total = counts_all.setdefault(title, {code: 0 for code, _label in classes})
@@ -1103,43 +1168,236 @@ class FarmForestController(QtCore.QObject):
         return added
 
     def _load_area_jimok(self, target, top_group):
+        import hashlib
+
         from qgis.core import QgsGeometry, QgsRectangle
 
-        from .zone_auto_file import (OWNER_FIELD, WGS84, WORK_CRS, cadastral_layer, fetch_cadastral_features,
-                                     run_blocking, save_layer)
+        from .jibun_export_file import merge_shapefiles
+        from .Kras_api_file import _fetch_vworld_2d_pages
+        from .zone_auto_file import WGS84, WORK_CRS, regions_from_codes, run_blocking, zone_region_codes
         from .zone_report_file import transformed
 
-        gpkg = os.path.join(self._effective_root(), "●연속지적도 범위",
-                            f"{safe_name(target['group'])}_{target['tag']}.gpkg")
+        spatial = getattr(self.dock_widget, "spatial_tools_controller", None)
+        if spatial is None:
+            self._notes.append(("지목: 지적도 도구 탭을 찾지 못해 연속지적도 파일을 받을 수 없습니다", True))
+            return 0
         try:
-            if not os.path.exists(gpkg):
-                edit = getattr(self.dock_widget, "input_API", None)
-                key = edit.text().strip() if edit is not None else ""
-                if not key:
-                    self._notes.append(("지목: 설정 탭에 VWorld API 인증키가 없어 범위 지적도를 받지 못했습니다", True))
-                    return 0
-                from .Kras_api_file import _fetch_vworld_2d_pages
-
-                self._set_status(f"지목: {target['name']} 범위 연속지적도를 VWorld API 로 받는 중...")
-                area_4326 = transformed(QgsGeometry.fromRect(QgsRectangle(*target["rect"])), WORK_CRS, WGS84)
-                features = run_blocking(fetch_cadastral_features, key, area_4326, _fetch_vworld_2d_pages)
-                if not features:
-                    self._notes.append((f"지목: {target['name']} 범위에 연속지적도가 없습니다", True))
-                    return 0
-                layer = cadastral_layer(features, area_4326, name="연속지적도")
-                index = layer.fields().indexOf(OWNER_FIELD)
-                if index >= 0:
-                    layer.dataProvider().deleteAttributes([index])
-                    layer.updateFields()
-                os.makedirs(os.path.dirname(gpkg), exist_ok=True)
-                save_layer(layer, gpkg, "cadastral", "연속지적도")
+            rect = QgsRectangle(*target["rect"])
+            area_4326 = transformed(QgsGeometry.fromRect(rect), WORK_CRS, WGS84)
+            edit = getattr(self.dock_widget, "input_API", None)
+            key = edit.text().strip() if edit is not None else ""
+            codes, _basis = run_blocking(zone_region_codes, area_4326, key, _fetch_vworld_2d_pages)
+            jobs = []
+            for region in regions_from_codes(codes):
+                district = "세종시" if region["token"] == "세종" else region["name"]
+                job = spatial.cadastral_download_job(create=False, province=region["province"], district=district)
+                if job is not None and all(other["district"] != district for other in jobs):
+                    jobs.append(job)
+            if not jobs:
+                self._notes.append((f"지목: {target['name']} 범위가 걸친 시군구를 찾지 못했습니다", True))
+                return 0
+            zips, missing = [], []
+            for job in jobs:
+                versions = theme.local_versions(job["folder"], job["version_regex"])
+                if versions:
+                    zips.append((job, versions[0][2]))
+                else:
+                    missing.append(job)
+            if missing:
+                specs = []
+                for job in missing:
+                    made = spatial.cadastral_download_job(create=True, province=job["province"], district=job["district"])
+                    specs.append({"dataset_id": made["dataset_id"], "regex": made["regex"], "folder": made["folder"],
+                                  "label": f"연속지적도 {made['district']}", "save_label": "연속지적도"})
+                if self._download_files(specs, lambda: self._area_jimok_after_download(target, top_group)):
+                    self._notes.append((f"지목: 연속지적도 {', '.join(j['district'] for j in missing)} 받는 중 — "
+                                        "다 받으면 지목 레이어를 붙입니다", False))
+                else:
+                    self._notes.append(("지목: 받아 둔 연속지적도가 없고 브이월드 로그인이 안 돼 있습니다(설정 탭)", True))
+                return 0
+            box = (round(rect.xMinimum()), round(rect.yMinimum()), round(rect.xMaximum()), round(rect.yMaximum()))
+            tag = hashlib.md5(repr(box).encode()).hexdigest()[:6]
+            clipped = []
+            for job, zip_path in zips:
+                self._set_status(f"지목: 연속지적도 {job['district']} 범위로 자르는 중...")
+                shp_paths = theme.run_without_freezing(theme.prepare_shapefiles, zip_path)
+                folder = os.path.join(job["folder"], f"범위_{safe_name(target['group'])}")
+                clipped += theme.run_without_freezing(clip_files_to_rect, shp_paths, folder, box, tag)
+            if not clipped:
+                self._notes.append((f"지목: {target['name']} 범위에 연속지적도 필지가 없습니다", True))
+                return 0
+            path = clipped[0]
+            if len(clipped) > 1:
+                names = "|".join(sorted(os.path.basename(item) for item in clipped))
+                merged = os.path.join(os.path.dirname(clipped[0]),
+                                      f"연속지적도_합침_{hashlib.md5(names.encode()).hexdigest()[:6]}.gpkg")
+                path = theme.run_without_freezing(merge_shapefiles, clipped, merged)
             root = QgsProject.instance().layerTreeRoot()
             group = root.findGroup(top_group) or root.insertGroup(0, top_group)
-            return self._add_jimok_layers(group, {"district": target["name"]}, [gpkg])
+            skip, agri = (), 0
+            if self._agri_wanted():
+                agri = self._add_agri_layer(group, target, path)
+                skip = (AGRI_CHECKBOX,)
+            return agri + self._add_jimok_layers(group, {"district": target["name"]}, [path], skip=skip)
         except Exception as error:
             print(f"{self.LOG_TAG} 범위 지목 실패: {error}")
-            self._notes.append((f"지목: 범위 지적도를 받지 못했습니다({error})", True))
+            self._notes.append((f"지목: 범위 연속지적도를 만들지 못했습니다({error})", True))
             return 0
+
+    def _area_jimok_after_download(self, target, top_group):
+        loaded = self._load_area_jimok(target, top_group)
+        self._flush_jimok_counts()
+        self._set_status(f"{target['name']} 범위 지목: {loaded}개 레이어", self.COLOR_OK if loaded else self.COLOR_WARN)
+
+    def _agri_wanted(self):
+        box = getattr(self, "jimok_checkboxes", {}).get(AGRI_CHECKBOX)
+        return box is not None and box.isChecked()
+
+    def _ledger_zips(self, pnus):
+        from .elevation_analysis_file import default_data_root
+        from .zone_auto_file import ledger_job, regions_from_codes
+
+        provinces = []
+        for region in regions_from_codes({pnu[:5] for pnu in pnus}):
+            if region["province"] not in provinces:
+                provinces.append(region["province"])
+        zips, missing = [], []
+        for province in provinces:
+            found = None
+            for root in dict.fromkeys((self._effective_root(), default_data_root())):
+                job = ledger_job(root, province)
+                versions = theme.local_versions(job["folder"], job["version_regex"])
+                if versions:
+                    found = versions[0][2]
+                    break
+            if found:
+                zips.append(found)
+            else:
+                missing.append(ledger_job(self._effective_root(), province))
+        return zips, missing
+
+    def _add_agri_layer(self, group, target, gpkg):
+        from qgis.core import QgsFeature, QgsField
+
+        from .owner_classification_file import classify_owner_category
+        from .zone_auto_file import is_krc_owner, ledger_owner_codes, run_blocking, save_layer
+        from .zone_report_file import AGRI_NOTE, AGRI_OWNER_ROW, AGRI_ROWS, AGRI_UNKNOWN
+
+        source = QgsVectorLayer(gpkg, "연속지적도", "ogr")
+        field = find_jibun_field(source) if source.isValid() else None
+        if field is None:
+            self._notes.append(("농지(농지법): 범위 지적도에서 지번 필드를 못 찾음", True))
+            return 0
+        pnu_field = next((name for name in source.fields().names() if name.lower() == "pnu"), None)
+        pnus = {str(f[pnu_field] or "") for f in source.getFeatures()} if pnu_field else set()
+        pnus = {pnu for pnu in pnus if len(pnu) == 19}
+        zips, missing = self._ledger_zips(pnus)
+        if missing and not getattr(self, "_agri_downloading", False):
+            from .zone_auto_file import LEDGER_DATASET_ID, LEDGER_LABEL, LEDGER_LIST_URL
+
+            specs = [{"dataset_id": LEDGER_DATASET_ID, "regex": job["regex"], "folder": job["folder"],
+                      "label": f"토지(임야)대장 {job['label']}", "save_label": LEDGER_LABEL, "detail_url": LEDGER_LIST_URL}
+                     for job in missing]
+            if self._download_files(specs, lambda: self._add_agri_layer(group, target, gpkg), flag="_agri_downloading"):
+                self._notes.append(("농지(농지법): 토지(임야)대장을 받는 중 — 다 받으면 구거를 소유별로 나눈 레이어를 붙입니다",
+                                    False))
+                return 0
+            self._notes.append(("농지(농지법): 토지(임야)대장이 없고 브이월드 로그인이 안 돼 구거 소유는 '미상'", True))
+        found = run_blocking(ledger_owner_codes, zips, pnus) if zips and pnus else {}
+        rows = {"과": "과수원", "전": "전", "답": "답"}
+        layer = QgsVectorLayer(f"MultiPolygon?crs={source.crs().authid()}", "농지(농지법)", "memory")
+        layer.dataProvider().addAttributes([QgsField(name, QtCore.QMetaType.Type.QString)
+                                            for name in (field, "pnu", AGRI_FIELD)])
+        layer.updateFields()
+        features, counts = [], {}
+        for feature in source.getFeatures():
+            code = str(feature[field] or "").strip()[-1:]
+            if code in rows:
+                label = rows[code]
+            elif code == "구":
+                pnu = str(feature[pnu_field] or "") if pnu_field else ""
+                values = found.get(pnu)
+                if values and len(values) > 2 and is_krc_owner(values[0], values[2]):
+                    label = "농어촌공사 구거"
+                else:
+                    owner = classify_owner_category(values[0]) if values else ""
+                    label = AGRI_OWNER_ROW.get(owner, AGRI_UNKNOWN)
+            else:
+                continue
+            row = QgsFeature(layer.fields())
+            row.setGeometry(feature.geometry())
+            row.setAttributes([feature[field], feature[pnu_field] if pnu_field else None, label])
+            features.append(row)
+            counts[label] = counts.get(label, 0) + 1
+        layer.dataProvider().addFeatures(features)
+        out = os.path.splitext(gpkg)[0] + "_농지법.gpkg"
+        saved = save_layer(layer, out, "agri", f"농지 (농지법 제2조제1호) {target['name']}")
+        categories = []
+        for label, color in list(AGRI_ROWS) + [(AGRI_UNKNOWN, "#9ab0c8")]:
+            symbol = QgsFillSymbol.createSimple({"color": color, "outline_color": "120,120,120,160", "outline_width": "0.1"})
+            symbol.setOpacity(FILL_ALPHA / 255)
+            categories.append(QgsRendererCategory(label, symbol, label))
+        saved.setRenderer(QgsCategorizedSymbolRenderer(AGRI_FIELD, categories))
+        old = [node for node in group.findLayers() if node.layer() is not None
+               and node.layer().customProperty("k_auto/agri_of") == out]
+        for node in old:
+            QgsProject.instance().removeMapLayer(node.layerId())
+        saved.setCustomProperty("k_auto/agri_of", out)
+        QgsProject.instance().addMapLayer(saved, False)
+        group.insertLayer(self._jimok_position(group, "UE101"), saved)
+        summary = " · ".join(f"{label} {counts.get(label, 0):,}" for label, _color in AGRI_ROWS)
+        self._notes.append((f"농지(농지법) {summary}필지", False))
+        self._notes.append((AGRI_NOTE, False))
+        print(f"{self.LOG_TAG} 농지(농지법) {summary} · 대장 {len(found):,}/{len(pnus):,}필지")
+        return 1
+
+    def _download_files(self, specs, then, flag="_files_downloading"):
+        from .vworld_login import ensure_vworld_login
+
+        if not ensure_vworld_login(self.dock_widget)[0]:
+            return False
+        setattr(self, flag, True)
+        pending = list(specs)
+
+        def finish():
+            try:
+                then()
+            finally:
+                setattr(self, flag, False)
+                if self._notes:
+                    self._set_status(" / ".join(text for text, _warn in self._notes))
+                    self._notes = []
+
+        def next_spec():
+            if not pending:
+                finish()
+                return
+            spec = pending.pop(0)
+            os.makedirs(spec["folder"], exist_ok=True)
+            self._set_status(f"{spec['label']} 받는 중... (VWorld 파일)")
+            state = {}
+            extra = {"detail_url": spec["detail_url"]} if spec.get("detail_url") else {}
+            task = vworld_download_matching_file(
+                self.dock_widget, spec["dataset_id"], spec["regex"], spec["folder"],
+                save_name_builder=lambda filename, base_date, label=spec["save_label"]: theme.labeled_filename(
+                    filename, base_date, label),
+                result_callback=lambda result: state.setdefault("result", result), **extra,
+            )
+            if not task and "result" not in state:
+                finish()
+                return
+            timer = QtCore.QTimer(self)
+
+            def poll():
+                if "result" in state:
+                    timer.stop()
+                    next_spec()
+
+            timer.timeout.connect(poll)
+            timer.start(400)
+
+        next_spec()
+        return True
 
     def _load_area_jimok_only(self):
         target, reason = self._area_target()

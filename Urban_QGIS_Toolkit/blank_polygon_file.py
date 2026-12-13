@@ -8,7 +8,7 @@ from qgis.core import (
     QgsVectorFileWriter,
     QgsVectorLayer,
 )
-from qgis.PyQt import QtWidgets
+from qgis.PyQt import QtCore, QtWidgets, sip
 from qgis.PyQt.QtCore import QMetaType
 
 FOLDER_NAME = "●새레이어"
@@ -28,6 +28,58 @@ def safe_file_name(name):
     for char in '\\/:*?"<>|':
         name = name.replace(char, "_")
     return name.strip() or DEFAULT_NAME
+
+
+class EscBackToTool(QtCore.QObject):
+
+    _current = None
+
+    def __init__(self, iface, previous_tool):
+        super().__init__(iface.mapCanvas())
+        self.iface = iface
+        self.canvas = iface.mapCanvas()
+        self.previous_tool = previous_tool
+        self.drawing_tool = self.canvas.mapTool()
+        self.canvas.installEventFilter(self)
+        self.canvas.mapToolSet.connect(self._on_tool_changed)
+
+    @classmethod
+    def watch(cls, iface, previous_tool):
+        if cls._current is not None:
+            cls._current.stop()
+        cls._current = cls(iface, previous_tool)
+
+    def stop(self):
+        try:
+            self.canvas.removeEventFilter(self)
+            self.canvas.mapToolSet.disconnect(self._on_tool_changed)
+        except (TypeError, RuntimeError):
+            pass
+        if EscBackToTool._current is self:
+            EscBackToTool._current = None
+
+    def _on_tool_changed(self, new_tool, *_args):
+        if new_tool is not self.drawing_tool:
+            self.stop()
+
+    def _points_in_progress(self):
+        size = getattr(self.drawing_tool, "size", None)
+        try:
+            return bool(size and size())
+        except RuntimeError:
+            return False
+
+    def eventFilter(self, watched, event):
+        if (event.type() == QtCore.QEvent.Type.KeyPress and event.key() == QtCore.Qt.Key.Key_Escape
+                and self.canvas.mapTool() is self.drawing_tool and not self._points_in_progress()):
+            self.stop()
+            tool = self.previous_tool
+            if tool is not None and not sip.isdeleted(tool) and tool is not self.drawing_tool:
+                self.canvas.setMapTool(tool)
+            else:
+                self.iface.actionPan().trigger()
+            return True
+        return False
 
 
 def create_blank_polygon_layer(iface, parent=None, name=None, folder=None, start_drawing=True):
@@ -68,8 +120,12 @@ def create_blank_polygon_layer(iface, parent=None, name=None, folder=None, start
     if iface is not None:
         iface.setActiveLayer(layer)
         if start_drawing:
+            canvas = iface.mapCanvas()
+            previous_tool = canvas.mapTool()
             layer.startEditing()
             iface.actionAddFeature().trigger()
+            EscBackToTool.watch(iface, previous_tool)
+            canvas.setFocus()
         iface.messageBar().pushSuccess(
             "폴리곤 생성", f"'{layer_name}' 을(를) 만들었습니다. 지도에 그린 뒤 편집 저장하세요. ({path})"
         )

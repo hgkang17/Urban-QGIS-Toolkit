@@ -173,24 +173,33 @@ def parse_breaks(text):
     return sorted(set(values))
 
 
+def round_won(value):
+    if value >= 10_000:
+        return int(round(value / 10_000)) * 10_000
+    if value >= 1_000:
+        return int(round(value / 1_000)) * 1_000
+    return value
+
+
 def quantile_breaks(values, classes):
     ordered = sorted(values)
     if not ordered or classes < 2:
         return []
     breaks = []
     for step in range(1, classes):
-        cut = ordered[min(len(ordered) - 1, int(len(ordered) * step / classes))]
+        cut = round_won(ordered[min(len(ordered) - 1, int(len(ordered) * step / classes))])
         if cut > ordered[0] and (not breaks or cut > breaks[-1]):
             breaks.append(cut)
     return breaks
 
 
 def format_won(value):
-    if value >= 100_000_000:
-        return f"{value / 100_000_000:.1f}".rstrip("0").rstrip(".") + "억"
     if value >= 10_000:
-        man = value / 10_000
-        return (f"{man:.1f}".rstrip("0").rstrip(".") if man < 100 else f"{man:,.0f}") + "만"
+        man = int(round(value / 10_000))
+        eok, rest = divmod(man, 10_000)
+        if eok:
+            return f"{eok:,}억" + (f"{rest:,}만" if rest else "")
+        return f"{man:,}만"
     return f"{value:,.0f}"
 
 

@@ -72,7 +72,7 @@ async def _login_async(dock_widget, user_id, password):
             if messages:
                 break
         reason = messages[-1].strip() if messages else "아이디·비밀번호를 확인해 주세요."
-        raise ngii_api.NgiiError(f"국토정보플랫폼 로그인 실패: {reason}")
+        raise ngii_api.NgiiError(f"국토지리정보원 로그인 실패: {reason}")
     finally:
         try:
             await browser.close()
@@ -88,10 +88,10 @@ def ngii_login(dock_widget, callback=None, quiet=False):
             callback(ok, reason)
 
     if not user_id or not password:
-        reason = "설정 탭에 국토정보플랫폼 아이디·비밀번호를 입력해 주세요."
+        reason = "설정 탭에 국토지리정보원 아이디·비밀번호를 입력해 주세요."
         set_ngii_status(dock_widget, "아이디·비밀번호 없음", "fail")
         if not quiet:
-            QtWidgets.QMessageBox.warning(dock_widget, "국토정보플랫폼 로그인", reason)
+            QtWidgets.QMessageBox.warning(dock_widget, "국토지리정보원 로그인", reason)
         finish(False, reason)
         return
     try:
@@ -112,14 +112,14 @@ def ngii_login(dock_widget, callback=None, quiet=False):
         except Exception as error:
             dock_widget.ngii_cookie = ""
             dock_widget._ngii_login_running = False
-            reason = str(error) if isinstance(error, ngii_api.NgiiError) else f"국토정보플랫폼 로그인 실패: {error}"
+            reason = str(error) if isinstance(error, ngii_api.NgiiError) else f"국토지리정보원 로그인 실패: {error}"
             print(f"[ERROR] {reason}")
             set_ngii_status(dock_widget, "로그인 실패", "fail")
             finish(False, reason)
             return
         dock_widget.ngii_cookie = cookie
         dock_widget._ngii_login_running = False
-        print("[OK] 국토정보플랫폼 로그인 완료")
+        print("[OK] 국토지리정보원 로그인 완료")
         set_ngii_status(dock_widget, "로그인 완료", "ok")
         finish(True, "")
 

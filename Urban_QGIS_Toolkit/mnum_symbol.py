@@ -224,6 +224,7 @@ def apply_mnum_symbol_to_layer(
 
             s_layer = QgsSimpleFillSymbolLayer()
             s_layer.setColor(random_color)
+            s_layer.setStrokeWidth(0.15)
             symbol.appendSymbolLayer(s_layer)
 
         else:

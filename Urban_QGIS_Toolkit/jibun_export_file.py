@@ -38,7 +38,7 @@ from . import download_toggle
 from .download_toggle import DownloadToggle, lock_widgets
 from .vworld_login import cancel_download_task
 from .download_progress_file import DownloadWatcher
-from .range_select import RangeSelector
+from .range_select import RANGE_CANVAS, RangeSelector
 
 CADASTRAL_REGISTRY_KIND = "연속지적도"
 AREA_MARGIN = 200
@@ -114,11 +114,11 @@ class JibunExportTabController(QtCore.QObject):
     JIMOK_COLORS = (
         "#FFFB7B",
         "#C9FF53",
-        "#FF8080",
-        "#C8A060",
+        "#FF8888",
+        "#666600",
         "#0A9600",
-        "#C04000",
-        "#A0A0FF",
+        "#CC55AA",
+        "#FF0044",
         "#FFBBF0",
         "#A500FF",
         "#00BAFF",
@@ -126,19 +126,19 @@ class JibunExportTabController(QtCore.QObject):
         "#FF7C35",
         "#EA50FF",
         "#B1B1B1",
-        "#505080",
-        "#8C6E46",
+        "#553399",
+        "#773300",
         "#00FFFA",
         "#5BAAFF",
         "#FFDC7D",
-        "#0064C8",
-        "#40E0A0",
+        "#0055FF",
+        "#005588",
         "#6EE65A",
         "#B7DBEA",
-        "#E06090",
+        "#FF0088",
         "#FF00D2",
-        "#A05AA0",
-        "#606030",
+        "#990044",
+        "#55AA77",
         "#FFFF7D",
     )
     JIMOK_COLOR_BY_VALUE = dict(zip(JIMOK_ORDER, JIMOK_COLORS))
@@ -171,6 +171,7 @@ class JibunExportTabController(QtCore.QObject):
         "사유지": "#FF8000",
         "국유지": "#7DFFFF",
         "공유지": "#00FF00",
+        "혼합": "#B07CFF",
         "미분류": "#A5A5A5",
         "조회없음": "#E6E6E6",
     }
@@ -262,6 +263,7 @@ class JibunExportTabController(QtCore.QObject):
         }
         refresh_icon = QgsApplication.getThemeIcon("mActionRefresh.svg")
         self.detect_layer_button.setIcon(refresh_icon)
+        self.layer_combo.setAdditionalItems([self.API_LAYER_ITEM])
         for detect_button in self.field_detect_buttons.values():
             detect_button.setIcon(refresh_icon)
 
@@ -306,6 +308,15 @@ class JibunExportTabController(QtCore.QObject):
         self.download_crs_combo.currentIndexChanged.connect(self.refresh_cadastral_action)
         self.download_root_edit.textChanged.connect(self.refresh_cadastral_action)
         self.range_selector.changed.connect(self.refresh_cadastral_action)
+        self._district_timer = QtCore.QTimer(self)
+        self._district_timer.setSingleShot(True)
+        self._district_timer.setInterval(500)
+        self._district_timer.timeout.connect(self._detect_area_district)
+        self.range_selector.changed.connect(self._district_timer.start)
+        if self.range_selector.available:
+            self.range_selector.layer_combo.layerChanged.connect(lambda _layer: self._district_timer.start())
+        if self.iface is not None:
+            self.iface.mapCanvas().extentsChanged.connect(self._on_canvas_moved)
         connect_project_location_changed(self._on_project_location_changed)
         self.refresh_cadastral_action()
         self.download_root_browse.clicked.connect(self._choose_download_root)
@@ -336,7 +347,10 @@ class JibunExportTabController(QtCore.QObject):
     CADASTRAL_GROUP_NAME = "토지이용"
 
     def _layer_or_api(self):
-        return self.layer_combo.currentLayer()
+        layer = self.layer_combo.currentLayer()
+        if layer is None and self.layer_combo.currentText() == self.API_LAYER_ITEM:
+            layer = self.load_vworld_cadastral()
+        return layer
 
     def _ask_load_vworld_cadastral(self):
         answer = QtWidgets.QMessageBox.question(
@@ -489,6 +503,75 @@ class JibunExportTabController(QtCore.QObject):
                 self.download_button.setToolTip(self.download_toggle.start_tooltip)
             return
         download_toggle.set_action_state(self.download_toggle, self.cadastral_local_state())
+
+    def _on_canvas_moved(self):
+        try:
+            if self.range_selector.value() == RANGE_CANVAS:
+                self._district_timer.start()
+        except RuntimeError:
+            try:
+                self.iface.mapCanvas().extentsChanged.disconnect(self._on_canvas_moved)
+            except (TypeError, RuntimeError):
+                pass
+
+    def _detect_area_district(self):
+        if not self.range_selector.is_area() or self._download_mode is not None:
+            return
+        picked, _reason = self.range_selector.area()
+        if picked is None:
+            return
+        try:
+            region = self._district_at(*picked)
+        except Exception as error:
+            print(f"[지적도 도구] 시군구 감지 실패: {error}")
+            return
+        if region is None:
+            return
+        district = "세종시" if region["token"] == "세종" else region["name"]
+        province_index = self.download_province_combo.findText(region["province"][0])
+        if province_index < 0:
+            return
+        self.download_province_combo.setCurrentIndex(province_index)
+        district_index = self.download_district_combo.findText(district)
+        if district_index >= 0:
+            self.download_district_combo.setCurrentIndex(district_index)
+
+    def _district_at(self, geometry, crs, _name):
+        from qgis.core import QgsGeometry, QgsRectangle
+
+        from .Kras_api_file import _fetch_vworld_2d_pages
+        from .zone_auto_file import (SIGG_CODE, WGS84, fetch_features, geometry_from_geojson,
+                                     regions_from_codes, run_blocking)
+        from .zone_report_file import transformed
+        from .city_bbox_data import CITY_BBOX
+
+        center = transformed(geometry.centroid(), crs, WGS84).asPoint()
+        point = QgsGeometry.fromPointXY(center)
+        edit = getattr(self.dock_widget, "input_API", None)
+        key = edit.text().strip() if edit is not None else ""
+        codes = []
+        if key:
+            box = QgsRectangle(center.x() - 1e-5, center.y() - 1e-5, center.x() + 1e-5, center.y() + 1e-5)
+            try:
+                features, _total = run_blocking(fetch_features, key, SIGG_CODE, box, _fetch_vworld_2d_pages)
+            except Exception as error:
+                print(f"[지적도 도구] 시군구 경계 조회 실패, 경계 사각형으로 대신함: {error}")
+                features = []
+            for feature in features:
+                props = {str(k).lower(): v for k, v in (feature.get("properties") or {}).items()}
+                if geometry_from_geojson(feature.get("geometry")).contains(point):
+                    codes.append(str(props.get("sig_cd") or "").strip())
+        if not codes:
+            candidates = [code for code, (_sido, _name, xmin, ymin, xmax, ymax) in CITY_BBOX.items()
+                          if xmin <= center.x() <= xmax and ymin <= center.y() <= ymax]
+
+            def size(code):
+                _sido, _name, xmin, ymin, xmax, ymax = CITY_BBOX[code]
+                return (xmax - xmin) * (ymax - ymin)
+
+            codes = sorted(candidates, key=size)[:1]
+        regions = regions_from_codes(codes[:1])
+        return regions[0] if regions else None
 
     def _on_project_location_changed(self, *_args):
         try:
@@ -1174,7 +1257,9 @@ class JibunExportTabController(QtCore.QObject):
         else:
             folder = QgsProject.instance().homePath()
             if not folder:
-                folder = os.path.join(os.path.expanduser("~"), "Desktop")
+                from .utils import desktop_folder
+
+                folder = desktop_folder()
 
         base_name = self._safe_filename(layer.name())
         self.dxf_path.setText(os.path.join(folder, f"{base_name}_지번.dxf"))
@@ -1580,14 +1665,11 @@ class JibunExportTabController(QtCore.QObject):
 
         pnu_field = self.pnu_field_combo.currentField() or None
         if pnu_field is None:
-            self._warn("소유자 필드가 없으면 PNU 필드를 선택해야 VWorld API를 조회할 수 있습니다.")
+            self._warn("소유자 필드가 없으면 PNU 필드를 선택해야 소유자를 찾을 수 있습니다.")
             return None
 
         api_key_widget = getattr(self.dock_widget, "input_API", None)
         api_key = api_key_widget.text().strip() if api_key_widget is not None else ""
-        if not api_key:
-            self._warn("Vworld API 호출 탭에 API 인증키를 입력해 주세요.")
-            return None
 
         target_pnus = set()
         invalid_count = 0
@@ -1601,15 +1683,145 @@ class JibunExportTabController(QtCore.QObject):
             self._warn(f"'{pnu_field}' 필드에서 유효한 19자리 PNU를 찾지 못했습니다.")
             return None
 
+        self._owner_from_ledger(layer, pnu_field, target_pnus, invalid_count, api_key)
+        return None
+
+    def _owner_from_ledger(self, layer, pnu_field, target_pnus, invalid_count, api_key):
+        from .elevation_analysis_file import default_data_root
+        from .zone_auto_file import ledger_job, regions_from_codes
+
+        provinces = []
+        for region in regions_from_codes({pnu[:5] for pnu in target_pnus}):
+            if region["province"] not in provinces:
+                provinces.append(region["province"])
+        if not provinces:
+            self._owner_lookup_api(layer, pnu_field, target_pnus, invalid_count, api_key, {}, "")
+            return
+        self._owner_job = {
+            "layer": layer, "pnu_field": pnu_field, "pnus": target_pnus, "invalid": invalid_count,
+            "api_key": api_key, "jobs": [ledger_job(default_data_root(), province) for province in provinces],
+            "zips": [], "ready": False,
+        }
         self.owner_style_button.clearFocus()
         self.owner_style_button.setEnabled(False)
         self.progress.setValue(0)
-        self.status.setStyleSheet("color: rgb(85, 93, 109);")
-        self.status.setText(
-            f"VWorld 소유정보 조회 준비 중... PNU {len(target_pnus):,}개"
-        )
-        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+        self._owner_ledger_next()
 
+    def _owner_ledger_next(self):
+        from .zone_auto_file import LEDGER_DATASET_ID, LEDGER_LABEL, LEDGER_LIST_URL
+
+        job = self._owner_job
+        while job["jobs"]:
+            ledger = job["jobs"][0]
+            versions = theme_module.local_versions(ledger["folder"], ledger["version_regex"])
+            if not versions:
+                break
+            job["jobs"].pop(0)
+            job["zips"].append(versions[0][2])
+        if not job["jobs"]:
+            self._owner_ledger_read()
+            return
+        if not job["ready"]:
+            from .vworld_login import ensure_vworld_login
+
+            if not ensure_vworld_login(self.dock_widget)[0]:
+                answer = QtWidgets.QMessageBox.question(
+                    self.dock_widget, "소유자 분류",
+                    "토지(임야)대장 파일을 처음 받으려면 브이월드 로그인이 필요합니다(설정 탭).\n\n"
+                    "예: 이번에는 VWorld 토지소유정보 API 로 조회\n아니요: 그만두기(로그인한 뒤 다시 누르기)",
+                )
+                if answer == QtWidgets.QMessageBox.StandardButton.Yes:
+                    self._owner_lookup_api(job["layer"], job["pnu_field"], job["pnus"], job["invalid"],
+                                           job["api_key"], {}, "")
+                else:
+                    self._owner_end("브이월드 로그인한 뒤 다시 눌러 주세요(토지(임야)대장 파일을 받음).",
+                                    "rgb(180, 110, 20)")
+                return
+            job["ready"] = True
+        ledger = job["jobs"].pop(0)
+        os.makedirs(ledger["folder"], exist_ok=True)
+        self.status.setStyleSheet("color: rgb(85, 93, 109);")
+        self.status.setText(f"토지(임야)대장 {ledger['label']} 받는 중... (시도 파일이라 오래 걸릴 수 있음)")
+        state = {}
+
+        def done(result):
+            state["result"] = result
+            QtCore.QTimer.singleShot(0, lambda: self._owner_ledger_downloaded(ledger, result))
+
+        self._owner_task = theme_module.vworld_download_matching_file(
+            self.dock_widget, LEDGER_DATASET_ID, ledger["regex"], ledger["folder"],
+            save_name_builder=lambda filename, base_date: theme_module.labeled_filename(filename, base_date,
+                                                                                       LEDGER_LABEL),
+            result_callback=done, detail_url=LEDGER_LIST_URL,
+        )
+        if self._owner_task:
+            self._owner_watcher = DownloadWatcher(None, self.status.setText, self.progress.setValue)
+            self._owner_watcher.watch(self._owner_task, self.status.text())
+        elif "result" not in state:
+            self._owner_lookup_api(job["layer"], job["pnu_field"], job["pnus"], job["invalid"], job["api_key"], {},
+                                   f"토지(임야)대장 {ledger['label']} 받기를 시작하지 못해 API 로 조회")
+
+    def _owner_ledger_downloaded(self, ledger, result):
+        job = self._owner_job
+        status = result.get("status")
+        if status == "cancelled":
+            self._owner_end("토지(임야)대장 받기를 취소했습니다.", "rgb(180, 45, 45)")
+            return
+        if status not in ("downloaded", "skipped"):
+            reason = "VWorld 에 파일 없음" if status == "not_found" else result.get("error", status)
+            self._owner_lookup_api(job["layer"], job["pnu_field"], job["pnus"], job["invalid"], job["api_key"], {},
+                                   f"토지(임야)대장 {ledger['label']} 받기 실패({reason}) · API 로 조회")
+            return
+        job["zips"].append(result["path"])
+        self._owner_ledger_next()
+
+    def _owner_ledger_read(self):
+        from .owner_classification_file import ledger_owner_rows
+        from .zone_auto_file import ledger_owner_codes
+
+        job = self._owner_job
+        self.status.setStyleSheet("color: rgb(85, 93, 109);")
+        self.status.setText(f"토지(임야)대장에서 소유구분 찾는 중... PNU {len(job['pnus']):,}개")
+        try:
+            found = theme_module.run_without_freezing(ledger_owner_codes, job["zips"], job["pnus"])
+        except Exception as error:
+            self._owner_lookup_api(job["layer"], job["pnu_field"], job["pnus"], job["invalid"], job["api_key"], {},
+                                   f"토지(임야)대장 읽기 실패({error}) · API 로 조회")
+            return
+        base_date = re.search(r"\((\d{6})\)\.zip$", os.path.basename(job["zips"][0]))
+        base_text = f"20{base_date.group(1)[:2]}-{base_date.group(1)[2:4]}-{base_date.group(1)[4:]}" if base_date else ""
+        rows = ledger_owner_rows(found, base_text)
+        source = "토지(임야)대장 " + ", ".join(os.path.basename(path) for path in job["zips"])
+        self._owner_lookup_api(job["layer"], job["pnu_field"], job["pnus"], job["invalid"], job["api_key"], rows,
+                               source)
+
+    def _owner_lookup_api(self, layer, pnu_field, target_pnus, invalid_count, api_key, rows, source):
+        aggregated = dict(rows)
+        missing = {pnu for pnu in target_pnus if pnu not in aggregated}
+        if missing and not api_key:
+            if not aggregated:
+                self._owner_end("설정 탭에 VWorld API 인증키를 넣어 주세요(대장 파일도 쓸 수 없음).", "rgb(180, 45, 45)")
+                return
+            missing = set()
+        self.owner_style_button.clearFocus()
+        self.owner_style_button.setEnabled(False)
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+        try:
+            records = []
+            if missing:
+                self.status.setStyleSheet("color: rgb(85, 93, 109);")
+                self.status.setText(f"VWorld 소유정보 조회 준비 중... PNU {len(missing):,}개")
+                aggregated.update(self._owner_api_records(api_key, missing, records))
+            self._owner_join(layer, pnu_field, target_pnus, aggregated, invalid_count, source, len(missing))
+        except Exception as error:
+            self._owner_end(f"실패: {error}", "rgb(180, 45, 45)")
+            print(f"[소유자 분류 오류] {error}")
+            QtWidgets.QMessageBox.critical(self.dock_widget, "소유자 분류 실패", str(error))
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+            self.owner_style_button.setEnabled(True)
+
+    def _owner_api_records(self, api_key, pnus, records):
         def update_progress(query_index, query_total, page_number, page_total, record_count):
             completed_ratio = (
                 (query_index - 1) + page_number / max(page_total, 1)
@@ -1626,50 +1838,39 @@ class JibunExportTabController(QtCore.QObject):
             self.status.setText(f"조회 방식 고르는 중... {group_index}/{group_total}묶음")
             QtWidgets.QApplication.processEvents()
 
-        try:
-            pnu_queries = plan_pnu_queries(
-                api_key, target_pnus, progress_callback=update_plan_progress
-            )
-            records = fetch_possession_records(
-                api_key,
-                pnu_queries,
-                progress_callback=update_progress,
-            )
-            aggregated = aggregate_possession_records(records, target_pnus)
-            join_layer = self._create_owner_join_layer(
-                layer,
-                pnu_field,
-                target_pnus,
-                aggregated,
-            )
-            matched_count = len(aggregated)
-            self.owner_field_combo.setField("소유_소유대분류")
-            self.progress.setValue(100)
-            self.status.setStyleSheet("color: rgb(22, 125, 72);")
+        pnu_queries = plan_pnu_queries(api_key, pnus, progress_callback=update_plan_progress)
+        records.extend(fetch_possession_records(api_key, pnu_queries, progress_callback=update_progress))
+        return aggregate_possession_records(records, pnus)
+
+    def _owner_end(self, text, color):
+        self.status.setStyleSheet(f"color: {color};")
+        self.status.setText(text)
+        self.owner_style_button.setEnabled(True)
+
+    def _owner_join(self, layer, pnu_field, target_pnus, aggregated, invalid_count, source, api_count):
+        join_layer = self._create_owner_join_layer(layer, pnu_field, target_pnus, aggregated)
+        matched_count = sum(1 for pnu in target_pnus if pnu in aggregated)
+        self.owner_field_combo.setField("소유_소유대분류")
+        self.progress.setValue(100)
+        self.status.setStyleSheet("color: rgb(22, 125, 72);")
+        where = source or "VWorld 토지소유정보 API"
+        if source and api_count:
+            where += f" + API {api_count:,}필지"
+        self.status.setText(
+            f"소유자 분류 완료: {matched_count:,}/{len(target_pnus):,}필지 ({where})"
+        )
+        if invalid_count:
             self.status.setText(
-                f"소유자 분류 완료: {matched_count:,}/{len(target_pnus):,}필지 조회"
+                self.status.text() + f" · 잘못된 PNU {invalid_count:,}건 제외"
             )
-            if invalid_count:
-                self.status.setText(
-                    self.status.text() + f" · 잘못된 PNU {invalid_count:,}건 제외"
-                )
-            if self.iface is not None:
-                self.iface.mapCanvas().refresh()
-                self.iface.messageBar().pushSuccess(
-                    "K_Auto",
-                    f"'{layer.name()}' 소유자 구분 {matched_count:,}필지를 적용했습니다.",
-                )
-            print(
-                f"[소유자 분류] '{layer.name()}' · PNU {len(target_pnus):,}개 · "
-                f"조회 성공 {matched_count:,}개 · API 응답 {len(records):,}건"
+        if self.iface is not None:
+            self.iface.mapCanvas().refresh()
+            self.iface.messageBar().pushSuccess(
+                "K_Auto",
+                f"'{layer.name()}' 소유자 구분 {matched_count:,}필지를 적용했습니다.",
             )
-            return join_layer
-        except Exception as error:
-            self._show_error(str(error))
-        finally:
-            QtWidgets.QApplication.restoreOverrideCursor()
-            self.owner_style_button.setEnabled(True)
-        return None
+        print(f"[소유자 분류] '{layer.name()}' · PNU {len(target_pnus):,}개 · 찾음 {matched_count:,}개 · {where}")
+        return join_layer
 
     def _apply_existing_owner_field_categorization(self, layer, owner_field):
         values_to_categories = {}
@@ -2003,11 +2204,17 @@ class JibunExportTabController(QtCore.QObject):
         QtWidgets.QMessageBox.warning(self.dock_widget, "입력 확인", message)
 
     def _show_download_error(self, message):
+        from .error_text import humanize
+
+        message = humanize(message, 1000)
         self.download_status.setStyleSheet("color: rgb(180, 45, 45);")
         self.download_status.setText(f"실패: {message}")
         QtWidgets.QMessageBox.critical(self.dock_widget, "연속지적도 받기", message)
 
     def _show_error(self, message):
+        from .error_text import humanize
+
+        message = humanize(message, 1000)
         self.status.setStyleSheet("color: rgb(180, 45, 45);")
         self.status.setText(f"실패: {message}")
         print(f"[지번 내보내기 오류] {message}")

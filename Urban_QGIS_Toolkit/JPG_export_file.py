@@ -60,7 +60,9 @@ def export_canvas_to_jpg(iface, dock_widget):
     progress.deleteLater()
     QApplication.processEvents()
 
-    desktop_folder = os.path.join(os.path.expanduser("~"), "Desktop")
+    from .utils import desktop_folder as real_desktop
+
+    desktop_folder = real_desktop()
     save_path = _get_unique_path(desktop_folder, "qgis_imege", "jpg")
 
     if not image.save(save_path, "jpg"):

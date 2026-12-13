@@ -76,7 +76,7 @@ def post_text(url, data, cookie="", timeout=60):
     except NgiiError:
         raise
     except Exception as error:
-        raise NgiiError(f"국토정보플랫폼 접속 실패: {error}") from error
+        raise NgiiError(f"국토지리정보원 접속 실패: {error}") from error
 
 
 def post_json(url, data, cookie="", timeout=60):
@@ -86,7 +86,7 @@ def post_json(url, data, cookie="", timeout=60):
     try:
         return json.loads(text)
     except ValueError as error:
-        raise NgiiError("국토정보플랫폼 응답을 읽지 못했습니다(사이트가 바뀌었거나 점검 중).") from error
+        raise NgiiError("국토지리정보원 응답을 읽지 못했습니다(사이트가 바뀌었거나 점검 중).") from error
 
 
 _REGION_CACHE = {}
@@ -170,11 +170,11 @@ def request_birthday(cookie):
     match = re.search(r'name="onBrthdy"[^>]*value="([^"]*)"', form)
     if not match:
         if "onBrthdy" not in form:
-            raise NgiiLoginRequired("국토정보플랫폼 로그인이 풀렸습니다.")
-        raise NgiiError("신청서에서 생년월일을 읽지 못했습니다. 국토정보플랫폼 회원정보를 확인해 주세요.")
+            raise NgiiLoginRequired("국토지리정보원 로그인이 풀렸습니다.")
+        raise NgiiError("신청서에서 생년월일을 읽지 못했습니다. 국토지리정보원 회원정보를 확인해 주세요.")
     birthday = match.group(1).strip()
     if not birthday:
-        raise NgiiError("국토정보플랫폼 회원정보에 생년월일이 없습니다. 사이트에서 회원정보를 채운 뒤 다시 받으세요.")
+        raise NgiiError("국토지리정보원 회원정보에 생년월일이 없습니다. 사이트에서 회원정보를 채운 뒤 다시 받으세요.")
     return birthday
 
 
@@ -204,9 +204,9 @@ def place_order(cookie, sheets, purpose_code, birthday):
     result = post_json(MAP_BASE + "/pd/shbtManage/shbtInsertNRM.do", order_form(sheets, purpose_code, birthday),
                        cookie, timeout=180)
     if not result:
-        raise NgiiLoginRequired("국토정보플랫폼 로그인이 풀렸습니다.")
+        raise NgiiLoginRequired("국토지리정보원 로그인이 풀렸습니다.")
     if str(result.get("resultCode")) != "1":
-        raise NgiiError("수치지형도 신청에 실패했습니다(국토정보플랫폼 응답 오류).")
+        raise NgiiError("수치지형도 신청에 실패했습니다(국토지리정보원 응답 오류).")
     info = result.get("allDataMap") or {}
     unity_no = info.get("unityOrderNo")
     order_list = info.get("orderDownList")
@@ -231,7 +231,7 @@ def order_files(unity_no, order_list):
         for name, size, token in _FILE_ROW.findall(page)
     ]
     if not files:
-        raise NgiiError("받을 파일 목록을 읽지 못했습니다(국토정보플랫폼 받기 화면이 바뀌었을 수 있음).")
+        raise NgiiError("받을 파일 목록을 읽지 못했습니다(국토지리정보원 받기 화면이 바뀌었을 수 있음).")
     return files
 
 
@@ -250,7 +250,7 @@ def history_rows(cookie):
         {"listType": "1", "pageIndex": "1", "Numbox": "50", "searchType": "0"}, cookie,
     )
     if 'name="listForm"' not in page:
-        raise NgiiLoginRequired("국토정보플랫폼 로그인이 풀렸습니다.")
+        raise NgiiLoginRequired("국토지리정보원 로그인이 풀렸습니다.")
     rows = []
     for complete, key, rest in _HISTORY_ROW.findall(page):
         sheet = _HISTORY_SHEET.search(rest)
@@ -269,7 +269,7 @@ def history_files(cookie, key):
     )
     fields = _FORM_FIELD.findall(page)
     if not fields:
-        raise NgiiLoginRequired("국토정보플랫폼 로그인이 풀렸습니다.")
+        raise NgiiLoginRequired("국토지리정보원 로그인이 풀렸습니다.")
     listing = post_text(PD_BASE + "/innorixdownLoad.do", fields)
     return [
         {"name": html.unescape(name), "size": int(size or 0), "token": token}
@@ -300,7 +300,7 @@ def wait_history_files(cookie, sheets, cancel_event=None, progress=None,
             return files
         if waited >= wait_seconds:
             raise NgiiError(
-                f"국토정보플랫폼이 자료를 준비하고 있습니다({len(waiting)}장, {int(waited)}초 기다림). "
+                f"국토지리정보원이 자료를 준비하고 있습니다({len(waiting)}장, {int(waited)}초 기다림). "
                 "신청은 접수됐으니 잠시 뒤 사이트 마이페이지 → 신청내역에서 받아 주세요."
             )
         if progress is not None:

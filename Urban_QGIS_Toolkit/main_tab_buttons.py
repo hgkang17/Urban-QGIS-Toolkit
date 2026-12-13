@@ -14,6 +14,7 @@ MAIN_TAB_BUTTONS = (
     ("btn_tab_ecvam", "tab_ecvam"),
     ("btn_tab_river", "tab_river"),
     ("btn_tab_road", "tab_road"),
+    ("btn_tab_section", "tab_section"),
     ("btn_tab_zone_report", "tab_zone_report"),
     ("btn_tab_settings", "tab_settings"),
 )
@@ -70,6 +71,12 @@ class PageHeightFitter(QtCore.QObject):
             self.fit_sub_tabs(tabs)
         self._pending = False
         self.tab_widget.currentChanged.connect(self.schedule_fit)
+        parent = self.tab_widget.parentWidget()
+        while parent is not None:
+            if isinstance(parent, QtWidgets.QScrollArea):
+                parent.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+                break
+            parent = parent.parentWidget()
         self.fit_pages()
 
     @staticmethod
@@ -95,6 +102,9 @@ class PageHeightFitter(QtCore.QObject):
     def page_height(self, page, scroll):
         contents = scroll.widget()
         height = max(contents.sizeHint().height(), contents.minimumSizeHint().height())
+        width = scroll.viewport().width() or contents.width()
+        if width > 0 and contents.hasHeightForWidth():
+            height = max(height, contents.heightForWidth(width))
         margins = page.layout().contentsMargins()
         return height + margins.top() + margins.bottom() + 2 * scroll.frameWidth()
 
@@ -105,6 +115,46 @@ class PageHeightFitter(QtCore.QObject):
             height = self.page_height(page, scroll) if page is current else 0
             if page.minimumHeight() != height:
                 page.setMinimumHeight(height)
+        self.fit_top_tabs(current)
+
+    def fit_top_tabs(self, current):
+        scroll_pages = {page for page, _scroll in self.scroll_pages}
+        for index in range(self.tab_widget.count()):
+            page = self.tab_widget.widget(index)
+            if page in scroll_pages:
+                continue
+            wanted = QtWidgets.QSizePolicy.Policy.Preferred if page is current else QtWidgets.QSizePolicy.Policy.Ignored
+            if page.sizePolicy().verticalPolicy() != wanted:
+                policy = page.sizePolicy()
+                policy.setVerticalPolicy(wanted)
+                page.setSizePolicy(policy)
+        expand_flag = QtWidgets.QSizePolicy.PolicyFlag.ExpandFlag
+        stretchy = current is not None and current not in scroll_pages and any(
+            view.isVisibleTo(current) and view.maximumHeight() > 10000
+            and bool(view.sizePolicy().verticalPolicy().value & expand_flag.value
+                     if hasattr(expand_flag, "value") else int(view.sizePolicy().verticalPolicy()) & int(expand_flag))
+            for view in current.findChildren(QtWidgets.QAbstractItemView)
+            if not isinstance(view.parent(), QtWidgets.QComboBox) and view.window() is self.dock.window())
+        wanted = QtWidgets.QSizePolicy.Policy.Expanding if stretchy else QtWidgets.QSizePolicy.Policy.Maximum
+        if self.tab_widget.sizePolicy().verticalPolicy() != wanted:
+            policy = self.tab_widget.sizePolicy()
+            policy.setVerticalPolicy(wanted)
+            self.tab_widget.setSizePolicy(policy)
+        limit = 16777215
+        if current is not None and not stretchy:
+            if current in scroll_pages:
+                scroll = next(area for page, area in self.scroll_pages if page is current)
+                height = self.page_height(current, scroll)
+            else:
+                width = max(1, self.tab_widget.width() - 4)
+                height = max(current.sizeHint().height(), current.minimumSizeHint().height())
+                if current.hasHeightForWidth():
+                    height = max(height, current.heightForWidth(width))
+            bar = self.tab_widget.tabBar()
+            limit = height + (bar.sizeHint().height() if bar.isVisible() else 0) + 6
+        if self.tab_widget.maximumHeight() != limit:
+            self.tab_widget.setMaximumHeight(limit)
+        self.tab_widget.updateGeometry()
 
     def _sub_tabs_of_page(self, widget):
         for tabs in self.sub_tabs:

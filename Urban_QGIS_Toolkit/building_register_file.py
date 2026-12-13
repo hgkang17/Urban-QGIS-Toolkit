@@ -1,5 +1,6 @@
 
 import json
+import os
 import threading
 
 from osgeo import ogr
@@ -273,7 +274,9 @@ class BuildingRegisterController:
         return (zone, layer.crs(), layer.name()), None
 
     def _set_status(self, text, color=None):
-        self.status.setText(text)
+        from .error_text import humanize_status
+
+        self.status.setText(humanize_status(text))
         self.status.setStyleSheet(f"color: {color or COLOR_HINT};")
 
     @staticmethod
@@ -540,7 +543,10 @@ class BuildingRegisterController:
             self._bridge.progress.emit(stage, done, total, received)
 
         try:
-            results, errors, stats = api.fetch_many(key, pnus, self._cancel, progress)
+            from .elevation_analysis_file import default_data_root
+
+            cache_dir = os.path.join(default_data_root(), api.CACHE_FOLDER_NAME)
+            results, errors, stats = api.fetch_many_cached(key, pnus, cache_dir, self._cancel, progress)
             outcome = {"results": results, "errors": errors, "stats": stats}
         except api.BuildingRegisterCancelled as stop:
             results, errors = stop.partial

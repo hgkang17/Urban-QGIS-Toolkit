@@ -125,7 +125,7 @@ def fetch_sheets(cancel_event, todo, folder, purpose, cookie, progress=None):
         else:
             def waiting(ready, count, seconds, start=start):
                 progress(int(start * 100 / total),
-                         f"국토정보플랫폼이 자료를 준비하는 중... ({ready}/{count}장 준비됨 · {seconds}초)")
+                         f"국토지리정보원이 자료를 준비하는 중... ({ready}/{count}장 준비됨 · {seconds}초)")
 
             listed = ngii_api.wait_history_files(cookie, batch, cancel_event, waiting)
         files = [f for f in listed if f["name"].lower().endswith(".dxf")]
@@ -387,8 +387,10 @@ class TopoMapController(QtCore.QObject):
         return os.path.join(self._effective_root(), TOP_FOLDER, scale_folder_name(scale or self._scale()))
 
     def _set_status(self, text, color=None):
+        from .error_text import humanize_status
+
         self.status.setStyleSheet(f"color: {color or COLOR_HINT};")
-        self.status.setText(text)
+        self.status.setText(humanize_status(text))
 
     def _range_request(self):
         target = QgsCoordinateReferenceSystem(CRS_5179)
@@ -477,7 +479,7 @@ class TopoMapController(QtCore.QObject):
                 if wkt:
                     geometries.append(QgsGeometry.fromWkt(wkt))
             if not geometries:
-                raise ngii_api.NgiiError("국토정보플랫폼에서 시군구 경계를 찾지 못했습니다.")
+                raise ngii_api.NgiiError("국토지리정보원에서 시군구 경계를 찾지 못했습니다.")
         else:
             geometries = value
         self._bridge.progress.emit(10, "도엽 목록 검색 중...")
@@ -579,7 +581,7 @@ class TopoMapController(QtCore.QObject):
             self._finish("취소했습니다.", COLOR_WARN)
             return
         if not ok:
-            self._finish(reason or "국토정보플랫폼 로그인에 실패했습니다.", COLOR_WARN)
+            self._finish(reason or "국토지리정보원 로그인에 실패했습니다.", COLOR_WARN)
             return
         todo = self._plan["todo"]
         if not todo:

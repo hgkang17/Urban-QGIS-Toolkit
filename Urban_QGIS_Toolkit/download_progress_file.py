@@ -14,6 +14,16 @@ def format_size(size):
     return f"{size / 1024:.0f}KB"
 
 
+def format_pair(received, total):
+    total = float(total or 0)
+    received = float(received or 0)
+    if total >= 1024 ** 3:
+        return f"{received / 1024 ** 3:.2f} / {total / 1024 ** 3:.2f}GB"
+    if total >= 1024 ** 2:
+        return f"{received / 1024 ** 2:.1f} / {total / 1024 ** 2:.1f}MB"
+    return f"{received / 1024:.0f} / {total / 1024:.0f}KB"
+
+
 def format_seconds(seconds):
     seconds = int(max(seconds, 0))
     if seconds < 60:
@@ -29,12 +39,12 @@ def progress_text(info):
     if info is None:
         return ""
     if info.get("phase") != "download":
-        return "VWorld 목록에서 파일 찾는 중..."
+        return f"VWorld 목록에서 파일 찾는 중 · {format_seconds(info.get('elapsed', 0))}째 (아직 받기 전 · 0MB)"
     received, total, speed = info.get("received", 0), info.get("total", 0), info.get("speed", 0)
     if total:
-        text = f"{format_size(received)} / {format_size(total)} ({min(received * 100 // total, 100)}%)"
+        text = f"{format_pair(received, total)} ({min(received * 100 // total, 100)}%)"
     else:
-        text = f"{format_size(received)} 받음"
+        text = f"{format_size(received)} / 전체 크기 모름"
     if speed > 0:
         text += f" · {format_size(speed)}/s"
         if total and received < total:

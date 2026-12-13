@@ -132,7 +132,9 @@ def _save_layer_as_shp(vlayer, layer_name):
     project = QgsProject.instance()
     home_path = project.homePath()
     if not home_path:
-        home_path = os.path.join(os.path.expanduser("~"), "Desktop")
+        from .utils import data_desktop_folder
+
+        home_path = data_desktop_folder()
 
     shp_dir = os.path.join(home_path, "shp_api")
     os.makedirs(shp_dir, exist_ok=True)
@@ -481,6 +483,7 @@ def show_map_Vworld_2Dapi(iface, target_value, ms,show_warning=True, add_to_API=
         from qgis.core import QgsSimpleFillSymbolLayer
         s_layer = QgsSimpleFillSymbolLayer()
         s_layer.setColor(random_color)
+        s_layer.setStrokeWidth(0.15)
         symbol.appendSymbolLayer(s_layer)
 
         renderer = QgsSingleSymbolRenderer(symbol)
@@ -509,6 +512,7 @@ def show_map_Vworld_2Dapi(iface, target_value, ms,show_warning=True, add_to_API=
                 from qgis.core import QgsSimpleFillSymbolLayer
                 s_layer = QgsSimpleFillSymbolLayer()
                 s_layer.setColor(random_color)
+                s_layer.setStrokeWidth(0.15)
                 symbol.appendSymbolLayer(s_layer)
 
             else:

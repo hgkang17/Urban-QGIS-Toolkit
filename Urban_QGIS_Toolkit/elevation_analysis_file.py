@@ -36,6 +36,7 @@ from qgis.core import (
 from qgis.gui import QgsProjectionSelectionDialog
 
 from .utils import check_playwright_installed
+from qgis.PyQt.QtWidgets import QMessageBox
 from .download_toggle import DownloadToggle
 from .download_progress_file import DownloadWatcher
 from .vworld_login import cancel_download_task, vworld_download_named_file
@@ -58,7 +59,9 @@ def default_data_root():
 def project_home_or_desktop():
     home = QgsProject.instance().homePath()
     if not home:
-        return os.path.join(os.path.expanduser("~"), "Desktop")
+        from .utils import data_desktop_folder
+
+        return data_desktop_folder()
     return os.path.normpath(home)
 
 
@@ -206,6 +209,83 @@ CANVAS_PROPERTY = "khg/canvas_zone"
 ZONE_CONTOUR_MARGIN = 200.0
 SETTINGS = "khg_plugin/"
 
+DEFAULT_ELEVATION_BREAKS = "50, 100, 150, 200, 250"
+DEFAULT_SLOPE_BREAKS = "5, 10, 15, 20, 25"
+
+
+def parse_class_breaks(text):
+    values = set()
+    for part in re.split(r"[,\s]+", str(text or "").strip()):
+        if not part:
+            continue
+        try:
+            value = float(part)
+        except ValueError:
+            raise ValueError(f"'{part}' 는 숫자가 아닙니다(예: 50, 100, 150)") from None
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"'{part}' 는 0 보다 큰 수여야 합니다")
+        values.add(value)
+    if not values:
+        raise ValueError("경계값을 하나 이상 적어 주세요(예: 50, 100, 150)")
+    return tuple(sorted(values))
+
+
+def break_labels(breaks, unit):
+    labels = [f"{breaks[0]:g}{unit} 미만"]
+    labels += [f"{low:g}–{high:g}{unit}" for low, high in zip(breaks, breaks[1:])]
+    return labels + [f"{breaks[-1]:g}{unit} 이상"]
+
+
+def describe_classes(value, unit):
+    if isinstance(value, (tuple, list)):
+        return f"범례 {len(value) + 1}개"
+    return f"{value:g}{unit} 구간"
+
+
+def ramp_position_colors(stops, count):
+    colors = []
+    for index in range(count):
+        position = index / max(count - 1, 1) * (len(stops) - 1)
+        left = int(math.floor(position))
+        right = min(left + 1, len(stops) - 1)
+        ratio = position - left
+        colors.append(QtGui.QColor(
+            round(stops[left].red() + (stops[right].red() - stops[left].red()) * ratio),
+            round(stops[left].green() + (stops[right].green() - stops[left].green()) * ratio),
+            round(stops[left].blue() + (stops[right].blue() - stops[left].blue()) * ratio),
+        ))
+    return colors
+
+
+class BreaksEdit(QtWidgets.QLineEdit):
+
+    def __init__(self, settings_key, default, parent=None):
+        super().__init__(parent)
+        self.settings_key = settings_key
+        self.setText(str(QtCore.QSettings().value(settings_key, default) or default))
+        self.setPlaceholderText(default)
+        self.textChanged.connect(lambda text: QtCore.QSettings().setValue(self.settings_key, text))
+
+    def value(self):
+        return parse_class_breaks(self.text())
+
+
+def replace_with_breaks_edit(spin, settings_key, default, tooltip):
+    parent = spin.parentWidget()
+    edit = BreaksEdit(settings_key, default, parent)
+    edit.setObjectName(spin.objectName().replace("spin_", "edit_") + "_breaks")
+    edit.setToolTip(tooltip)
+    layout = parent.layout() if parent is not None else None
+    index = layout.indexOf(spin) if layout is not None else -1
+    if isinstance(layout, QtWidgets.QGridLayout) and index >= 0:
+        row, column, row_span, column_span = layout.getItemPosition(index)
+        layout.addWidget(edit, row, column, row_span, column_span)
+    elif isinstance(layout, QtWidgets.QBoxLayout) and index >= 0:
+        layout.insertWidget(index, edit)
+    spin.hide()
+    spin.setEnabled(False)
+    return edit
+
 
 class ElevationAnalysisController(QtCore.QObject):
 
@@ -223,7 +303,11 @@ class ElevationAnalysisController(QtCore.QObject):
         self.output_crs_button = dock.btn_elevation_select_crs
         self.clip_boundary_checkbox = dock.cb_elevation_clip_boundary
         self.pixel_size = dock.spin_elevation_pixel_size
-        self.contour_interval = dock.spin_elevation_contour_interval
+        self.contour_interval = replace_with_breaks_edit(
+            dock.spin_elevation_contour_interval, SETTINGS + "elevation_breaks", DEFAULT_ELEVATION_BREAKS,
+            "표고 경계값(m, 쉼표로 구분). 예: 50, 100, 150, 200, 250 → 50 m 미만 · 50–100 … · 250 m 이상")
+        if hasattr(dock, "label_elevation_contour_interval"):
+            dock.label_elevation_contour_interval.setText("표고 경계(m)")
         self.progress = dock.progress_elevation_analysis
         self.status = dock.label_elevation_status
         self._watcher = DownloadWatcher(None, self.status.setText, self.progress.setValue)
@@ -234,7 +318,11 @@ class ElevationAnalysisController(QtCore.QObject):
         self.contour_field_combo = dock.combo_elevation_contour_field
         self.elevation_checkbox = dock.cb_elevation_tin
         self.slope_checkbox = dock.cb_elevation_slope
-        self.slope_interval = dock.spin_elevation_slope_interval
+        self.slope_interval = replace_with_breaks_edit(
+            dock.spin_elevation_slope_interval, SETTINGS + "slope_breaks", DEFAULT_SLOPE_BREAKS,
+            "경사 경계값(°, 쉼표로 구분). 예: 5, 10, 15, 20, 25 → 5° 미만 · 5–10 … · 25° 이상")
+        if hasattr(dock, "label_elevation_slope_interval"):
+            dock.label_elevation_slope_interval.setText("경사 경계(°)")
         self.elevation_checkbox.toggled.connect(self.contour_interval.setEnabled)
         self.slope_checkbox.toggled.connect(self.slope_interval.setEnabled)
         self.contour_interval.setEnabled(self.elevation_checkbox.isChecked())
@@ -783,7 +871,12 @@ class ElevationAnalysisController(QtCore.QObject):
                 return
 
         target_crs_authid = self.output_crs_combo.currentData() or "EPSG:5186"
-        slope_interval = float(self.slope_interval.value())
+        try:
+            slope_interval = self.slope_interval.value()
+            self.contour_interval.value()
+        except ValueError as error:
+            QMessageBox.warning(self.dock_widget, "표고·경사 분석", f"표고·경사 경계값을 읽을 수 없습니다: {error}")
+            return
         boundary_geometry_json = None
         district_boundary_json = None
         if self.clip_boundary_checkbox.isChecked() or source == SOURCE_NGII:
@@ -833,7 +926,7 @@ class ElevationAnalysisController(QtCore.QObject):
         analysis_args = (
             analysis_name,
             float(self.pixel_size.value()),
-            float(self.contour_interval.value()),
+            self.contour_interval.value(),
             target_crs_authid,
             boundary_geometry_json,
             make_elevation,
@@ -848,6 +941,8 @@ class ElevationAnalysisController(QtCore.QObject):
             self._process_download(existing_zip, *analysis_args, output_directory=output_directory)
             return
 
+        if not self._agree_download([filename]):
+            return
         self._set_running(True)
         self.progress.setValue(5)
         self.status.setText(f"백그라운드에서 {filename} 찾는 중...")
@@ -941,7 +1036,7 @@ class ElevationAnalysisController(QtCore.QObject):
             source_gpkg,
             boundary_path,
             float(self.pixel_size.value()),
-            float(self.contour_interval.value()),
+            self.contour_interval.value(),
             target_crs_authid,
             make_elevation,
             make_slope,
@@ -1028,7 +1123,7 @@ class ElevationAnalysisController(QtCore.QObject):
             None,
             make_elevation,
             make_slope,
-            float(self.slope_interval.value()),
+            self.slope_interval.value(),
             zone_layer=layer,
         )
 
@@ -1073,6 +1168,40 @@ class ElevationAnalysisController(QtCore.QObject):
         zone_4326 = transformed(geometry, crs, QgsCoordinateReferenceSystem("EPSG:4326"))
         return layer, zone_4326, json.loads(zone_4326.asJson())
 
+    def _agree_download(self, filenames):
+        from .error_text import humanize
+        from .vworld_login import ensure_vworld_login
+
+        logged_in = bool(getattr(self.dock_widget, "vworld_context", None))
+        login_line = ("이미 브이월드에 로그인돼 있습니다." if logged_in
+                      else "설정 탭에 저장된 아이디로 브이월드에 자동 로그인합니다.")
+        files = "\n".join(f"  · {name}" for name in filenames)
+        answer = QMessageBox.question(
+            self.dock_widget,
+            "표고·경사 분석 시작",
+            f"VWorld 에서 수치지형도를 받아 표고·경사를 분석합니다.\n\n받을 파일:\n{files}\n\n{login_line}\n시작할까요?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            self.status.setText("시작하지 않았습니다.")
+            self.status.setStyleSheet("color: rgb(85, 93, 109);")
+            return False
+        if logged_in:
+            return True
+        self.status.setText("브이월드 자동 로그인 중...")
+        self.status.setStyleSheet("color: rgb(85, 93, 109);")
+        QtWidgets.QApplication.processEvents()
+        ok, reason = ensure_vworld_login(self.dock_widget)
+        if not ok:
+            self.status.setText("브이월드 로그인을 하지 못해 시작하지 않았습니다.")
+            self.status.setStyleSheet("color: rgb(180, 45, 45);")
+            QMessageBox.warning(self.dock_widget, "브이월드 로그인 필요",
+                                f"브이월드 로그인을 하지 못했습니다.\n{humanize(reason)}\n\n"
+                                "설정 탭에서 아이디·비밀번호를 확인해 주세요.")
+            return False
+        return True
+
     def _run_vworld_zone(self, make_elevation, make_slope):
         from .zone_auto_file import regions_from_codes, zone_region_codes
 
@@ -1110,6 +1239,9 @@ class ElevationAnalysisController(QtCore.QObject):
         names = ", ".join(f"{region['sido']} {region['name']}" for region in regions)
         print(f"[표고경사] 구역계 '{layer.name()}' → 시군구 {names} ({basis} 기준)")
         if missing and not check_playwright_installed(self.iface):
+            return
+        if missing and not self._agree_download([filename for filename, _analysis in missing]):
+            self.progress.setValue(0)
             return
         self._zone_job = {
             "layer_name": layer.name(),
@@ -1201,11 +1333,11 @@ class ElevationAnalysisController(QtCore.QObject):
             source_gpkg,
             boundary_path if clip else None,
             float(self.pixel_size.value()),
-            float(self.contour_interval.value()),
+            self.contour_interval.value(),
             target_crs_authid,
             job["make_elevation"],
             job["make_slope"],
-            float(self.slope_interval.value()),
+            self.slope_interval.value(),
             boundary_label="구역계",
         )
 
@@ -1319,7 +1451,7 @@ class ElevationAnalysisController(QtCore.QObject):
             source_gpkg,
             boundary_path,
             float(self.pixel_size.value()),
-            float(self.contour_interval.value()),
+            self.contour_interval.value(),
             target_crs_authid,
             make_elevation,
             make_slope,
@@ -1538,6 +1670,8 @@ class ElevationAnalysisController(QtCore.QObject):
         make_slope,
         slope_interval=5.0,
         boundary_label="시군구 경계",
+        elevation_classes=None,
+        slope_classes=None,
     ):
         try:
             if not make_elevation and not make_slope:
@@ -1617,7 +1751,7 @@ class ElevationAnalysisController(QtCore.QObject):
                 tin_layer = QgsRasterLayer(tin_path, f"{analysis_name}_TIN 표고")
                 if not tin_layer.isValid():
                     raise RuntimeError("생성된 TIN 표고 레이어를 열지 못했습니다.")
-                self._style_tin(tin_layer, interval)
+                self._style_tin(tin_layer, interval, elevation_classes)
             elif os.path.exists(tin_path):
                 try:
                     os.remove(tin_path)
@@ -1626,7 +1760,7 @@ class ElevationAnalysisController(QtCore.QObject):
 
             self._style_source_contours(contour_layer)
             if slope_layer is not None:
-                self._style_slope(slope_layer, slope_interval)
+                self._style_slope(slope_layer, slope_interval, slope_classes)
             if boundary_layer is not None:
                 self._style_boundary(boundary_layer)
             self._add_result_group(
@@ -1641,9 +1775,9 @@ class ElevationAnalysisController(QtCore.QObject):
             boundary_text = f" · {boundary_label} 적용" if boundary_layer is not None else ""
             result_texts = []
             if tin_layer is not None:
-                result_texts.append(f"TIN 표고({interval:g}m 구간)")
+                result_texts.append(f"TIN 표고({describe_classes(interval, 'm')})")
             if slope_layer is not None:
-                result_texts.append(f"경사도({slope_interval:g}° 구간)")
+                result_texts.append(f"경사도({describe_classes(slope_interval, '°')})")
             self.status.setText(
                 f"완료: {target_crs_authid} · {' · '.join(result_texts)}{boundary_text}"
             )
@@ -1659,13 +1793,15 @@ class ElevationAnalysisController(QtCore.QObject):
             self._set_idle(True)
 
     def _show_failure(self, error):
+        from .error_text import humanize
+
         print(f"[ERROR] 표고·경사 분석 실패: {error}")
-        self.status.setText(f"실패: {error}")
+        self.status.setText(f"실패: {humanize(error, 400)}")
         self.status.setStyleSheet("color: rgb(180, 45, 45);")
         QtWidgets.QMessageBox.critical(
             self.dock_widget,
             "표고·경사 분석 실패",
-            str(error),
+            humanize(error, 1000),
         )
 
     def _set_status(self, progress, text):
@@ -2130,10 +2266,19 @@ class ElevationAnalysisController(QtCore.QObject):
     SLOPE_CLASS_LIMIT = 30.0
 
     @staticmethod
-    def _slope_classes(interval):
+    def _slope_classes(interval, max_classes=None):
         controller = ElevationAnalysisController
+        if isinstance(interval, (tuple, list)):
+            breaks = tuple(interval)
+            colors = ramp_position_colors([QtGui.QColor(color) for color in controller.SLOPE_COLOR_STOPS], len(breaks))
+            labels = break_labels(breaks, "°")
+            classes = [(upper, color, label) for upper, color, label in zip(breaks, colors, labels)]
+            classes.append((90.0, QtGui.QColor(controller.SLOPE_STEEP_COLOR), labels[-1]))
+            return classes
         interval = max(float(interval), 0.1)
         count = max(1, math.ceil(controller.SLOPE_CLASS_LIMIT / interval - 1e-9))
+        if max_classes and max_classes >= 2:
+            count = int(max_classes) - 1
         stops = [QtGui.QColor(color) for color in controller.SLOPE_COLOR_STOPS]
         classes = []
         for index in range(count):
@@ -2153,10 +2298,10 @@ class ElevationAnalysisController(QtCore.QObject):
         return classes
 
     @staticmethod
-    def _style_slope(layer, interval=5.0):
+    def _style_slope(layer, interval=5.0, max_classes=None):
         items = [
             QgsColorRampShader.ColorRampItem(upper, color, label)
-            for upper, color, label in ElevationAnalysisController._slope_classes(interval)
+            for upper, color, label in ElevationAnalysisController._slope_classes(interval, max_classes)
         ]
         color_shader = QgsColorRampShader()
         color_shader.setColorRampType(QgsColorRampShader.Discrete)
@@ -2175,7 +2320,7 @@ class ElevationAnalysisController(QtCore.QObject):
         layer.triggerRepaint()
 
     @staticmethod
-    def _style_tin(layer, interval):
+    def _style_tin(layer, interval, max_classes=None):
         provider = layer.dataProvider()
         statistics = provider.bandStatistics(
             1,
@@ -2186,19 +2331,37 @@ class ElevationAnalysisController(QtCore.QObject):
         if not math.isfinite(minimum) or not math.isfinite(maximum):
             return
 
-        lower = math.floor(minimum / interval) * interval
-        upper = math.ceil(maximum / interval) * interval
-        class_count = max(1, int(round((upper - lower) / interval)))
         color_ramp = QgsStyle.defaultStyle().colorRamp("Spectral")
         if color_ramp is None:
             color_ramp = QgsStyle.defaultStyle().colorRamp("Viridis")
+        if isinstance(interval, (tuple, list)):
+            ElevationAnalysisController._style_tin_breaks(layer, tuple(interval), minimum, maximum, color_ramp)
+            return
 
+        lower = math.floor(minimum / interval) * interval
+        upper = math.ceil(maximum / interval) * interval
+        class_count = max(1, int(round((upper - lower) / interval)))
+
+        capped = bool(max_classes and max_classes >= 2)
+        if capped:
+            shown = int(max_classes)
+            top = (shown - 1) * interval
+            lower = min(0.0, math.floor(minimum / interval) * interval)
+            upper = max(top + interval, math.ceil(maximum / interval) * interval)
+        else:
+            shown = class_count
         items = []
-        for index in range(class_count):
-            class_min = lower + index * interval
+        for index in range(shown):
+            class_min = (0.0 if capped else lower) + index * interval
             class_max = class_min + interval
-            position = index / max(class_count - 1, 1)
+            position = index / max(shown - 1, 1)
             color = color_ramp.color(position)
+            if capped and index == 0:
+                items.append(QgsColorRampShader.ColorRampItem(class_max, color, f"{class_max:g} m 미만"))
+                continue
+            if capped and index == shown - 1:
+                items.append(QgsColorRampShader.ColorRampItem(upper, color, f"{class_min:g} m 이상"))
+                continue
             items.append(
                 QgsColorRampShader.ColorRampItem(
                     class_max,
@@ -2211,13 +2374,42 @@ class ElevationAnalysisController(QtCore.QObject):
         color_shader.setColorRampItemList(items)
         color_shader.setMinimumValue(lower)
         color_shader.setMaximumValue(upper)
-        color_shader.setClassificationMode(QgsColorRampShader.EqualInterval)
+        color_shader.setClassificationMode(
+            QgsColorRampShader.Continuous if capped else QgsColorRampShader.EqualInterval)
         color_shader.setSourceColorRamp(color_ramp.clone())
         raster_shader = QgsRasterShader()
         raster_shader.setMinimumValue(lower)
         raster_shader.setMaximumValue(upper)
         raster_shader.setRasterShaderFunction(color_shader)
         renderer = QgsSingleBandPseudoColorRenderer(provider, 1, raster_shader)
+        renderer.setClassificationMin(lower)
+        renderer.setClassificationMax(upper)
+        layer.setRenderer(renderer)
+        layer.triggerRepaint()
+
+    @staticmethod
+    def _style_tin_breaks(layer, breaks, minimum, maximum, color_ramp):
+        labels = break_labels(breaks, " m")
+        lower = min(0.0, math.floor(minimum))
+        upper = max(breaks[-1] + 1.0, math.ceil(maximum))
+        uppers = list(breaks) + [upper]
+        count = len(labels)
+        items = [
+            QgsColorRampShader.ColorRampItem(value, color_ramp.color(index / max(count - 1, 1)), label)
+            for index, (value, label) in enumerate(zip(uppers, labels))
+        ]
+        color_shader = QgsColorRampShader()
+        color_shader.setColorRampType(QgsColorRampShader.Discrete)
+        color_shader.setColorRampItemList(items)
+        color_shader.setMinimumValue(lower)
+        color_shader.setMaximumValue(upper)
+        color_shader.setClassificationMode(QgsColorRampShader.Continuous)
+        color_shader.setSourceColorRamp(color_ramp.clone())
+        raster_shader = QgsRasterShader()
+        raster_shader.setMinimumValue(lower)
+        raster_shader.setMaximumValue(upper)
+        raster_shader.setRasterShaderFunction(color_shader)
+        renderer = QgsSingleBandPseudoColorRenderer(layer.dataProvider(), 1, raster_shader)
         renderer.setClassificationMin(lower)
         renderer.setClassificationMax(upper)
         layer.setRenderer(renderer)
