@@ -128,19 +128,35 @@ def _fetch_vworld_2d_pages(
     merged_root["page"]["total"] = response_page_total
     return merged_response
 
-def _save_layer_as_shp(vlayer, layer_name):
-    project = QgsProject.instance()
-    home_path = project.homePath()
+def api_save_folder(folder_name):
+    home_path = QgsProject.instance().homePath()
     if not home_path:
         from .utils import data_desktop_folder
 
         home_path = data_desktop_folder()
+    folder = os.path.join(home_path, folder_name)
+    os.makedirs(folder, exist_ok=True)
+    return folder
 
-    shp_dir = os.path.join(home_path, "shp_api")
-    os.makedirs(shp_dir, exist_ok=True)
 
-    safe_name = re.sub(r'[\\/:*?"<>|]', "_", str(layer_name)).strip().strip(".") or "layer"
-    shp_path = os.path.join(shp_dir, f"{safe_name}.shp")
+def unique_shp_path(folder, name):
+    safe_name = re.sub(r'[\\/:*?"<>|]', "_", str(name)).strip().strip(".") or "layer"
+    path = os.path.join(folder, f"{safe_name}.shp")
+    number = 2
+    while os.path.exists(path):
+        path = os.path.join(folder, f"{safe_name}_{number}.shp")
+        number += 1
+    return path
+
+
+def _save_layer_as_shp(vlayer, layer_name, folder_name="shp_api", unique=False):
+    shp_dir = api_save_folder(folder_name)
+
+    if unique:
+        shp_path = unique_shp_path(shp_dir, layer_name)
+    else:
+        safe_name = re.sub(r'[\\/:*?"<>|]', "_", str(layer_name)).strip().strip(".") or "layer"
+        shp_path = os.path.join(shp_dir, f"{safe_name}.shp")
 
     result = QgsVectorFileWriter.writeAsVectorFormat(
         vlayer, shp_path, "UTF-8", vlayer.crs(), "ESRI Shapefile"
@@ -232,7 +248,7 @@ def _add_missing_categories(existing, new_layer):
             old_renderer.addCategory(QgsRendererCategory(category.value(), category.symbol().clone(), category.label()))
 
 
-def show_map_Vworld_2Dapi(iface, target_value, ms,show_warning=True, add_to_API=True):
+def show_map_Vworld_2Dapi(iface, target_value, ms,show_warning=True, add_to_API=True, save_folder=None):
     vworld_key = ""
     if hasattr(ms, 'input_API') and ms.input_API:
         vworld_key = ms.input_API.text().strip()
@@ -601,8 +617,11 @@ def show_map_Vworld_2Dapi(iface, target_value, ms,show_warning=True, add_to_API=
     QgsProject.instance().addMapLayer(vlayer, add_to_API)
     print(f"[OK] \"{target_value}\" 레이어가 지도에 추가되었습니다.")
 
-    if hasattr(ms, 'cb_Temporary_api') and ms.cb_Temporary_api.isChecked():
-        shp_path = _save_layer_as_shp(vlayer, target_value)
+    if save_folder or (hasattr(ms, 'cb_Temporary_api') and ms.cb_Temporary_api.isChecked()):
+        if save_folder:
+            shp_path = _save_layer_as_shp(vlayer, target_value, save_folder, unique=True)
+        else:
+            shp_path = _save_layer_as_shp(vlayer, target_value)
         if shp_path:
             saved_layer = QgsVectorLayer(shp_path, target_value, "ogr")
             if saved_layer.isValid():

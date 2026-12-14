@@ -47,6 +47,7 @@ AREA_CONFIRM_DISTRICTS = 3
 from . import continuous_theme_file as theme_module
 from .jibun_export_algorithm import JibunLabelDxfAlgorithm
 from .Kras_api_file import show_map_Vworld_2Dapi
+from .Kras_api_file import api_save_folder, unique_shp_path
 from .wheel_guard import block_wheel
 from .landprice_file import LandPriceController
 from .owner_classification_file import (
@@ -345,6 +346,8 @@ class JibunExportTabController(QtCore.QObject):
     CADASTRAL_2D_NAME = "연속지적도"
     API_LAYER_ITEM = "현재화면 VWorld API 지적 불러오기"
     CADASTRAL_GROUP_NAME = "토지이용"
+    API_SAVE_FOLDER = "연속지적도API"
+    LABEL_SAVE_FOLDER = "지번라벨"
 
     def _layer_or_api(self):
         layer = self.layer_combo.currentLayer()
@@ -378,6 +381,7 @@ class JibunExportTabController(QtCore.QObject):
                 self.CADASTRAL_2D_NAME,
                 self.dock_widget,
                 add_to_API=False,
+                save_folder=self.API_SAVE_FOLDER,
             )
         except Exception as error:
             self._show_error(f"연속지적도를 불러오지 못했습니다: {error}")
@@ -2075,6 +2079,10 @@ class JibunExportTabController(QtCore.QObject):
             )
             return
 
+        point_path = unique_shp_path(
+            api_save_folder(self.LABEL_SAVE_FOLDER), f"{self._safe_filename(layer.name())}_지번라벨"
+        )
+
         temporary_dxf = tempfile.NamedTemporaryFile(
             prefix="k_auto_jibun_", suffix=".dxf", delete=False
         )
@@ -2103,7 +2111,7 @@ class JibunExportTabController(QtCore.QObject):
             algorithm.DXF_HEIGHT_FACTOR: self.dxf_height_factor.value(),
             algorithm.FALLBACK_HEIGHT: self.fallback_height.value(),
             algorithm.OUTPUT_DXF: temporary_dxf_path,
-            algorithm.OUTPUT_POINTS: QgsProcessing.TEMPORARY_OUTPUT,
+            algorithm.OUTPUT_POINTS: point_path,
         }
 
         try:
@@ -2117,15 +2125,16 @@ class JibunExportTabController(QtCore.QObject):
             if not success or results is None:
                 raise QgsProcessingException("라벨 위치 계산 결과를 받지 못했습니다.")
 
-            destination_id = results.get(algorithm.OUTPUT_POINTS)
-            label_layer = context.takeResultLayer(destination_id)
-            if label_layer is None or not label_layer.isValid():
-                raise QgsProcessingException("임시 지번 라벨 레이어를 만들지 못했습니다.")
+            self._write_utf8_cpg(point_path)
+            label_layer = QgsVectorLayer(point_path, os.path.splitext(os.path.basename(point_path))[0], "ogr")
+            if not label_layer.isValid():
+                raise QgsProcessingException(f"지번 라벨 SHP를 불러오지 못했습니다: {point_path}")
+            label_layer.setProviderEncoding("UTF-8")
 
             self._apply_point_label_overlay(layer, label_layer)
             self.progress.setValue(100)
             self.status.setStyleSheet("color: rgb(22, 125, 72);")
-            self.status.setText("원본 지적도 위에 지번 포인트 라벨을 표시했습니다.")
+            self.status.setText(f"원본 지적도 위에 지번 포인트 라벨을 표시했습니다 · {point_path}")
             if self.iface is not None:
                 self.iface.mapCanvas().refresh()
                 self.iface.messageBar().pushSuccess(
