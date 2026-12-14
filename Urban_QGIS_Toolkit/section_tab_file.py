@@ -1176,7 +1176,9 @@ class SectionController(QtCore.QObject):
 
                 continue
 
-            source = QgsVectorLayer(f"{path}|layername=entities|geometrytype=LineString", "dxf", "ogr")
+            options = QgsVectorLayer.LayerOptions()
+            options.skipCrsValidation = True
+            source = QgsVectorLayer(f"{path}|layername=entities|geometrytype=LineString", "dxf", "ogr", options)
 
             if not source.isValid():
 

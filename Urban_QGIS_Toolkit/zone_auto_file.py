@@ -2092,8 +2092,10 @@ class ZoneAutoPipeline(QtCore.QObject):
                 continue
             crs = QgsCoordinateReferenceSystem(entry.get("crs") or "EPSG:5186")
             for geometry_type, suffix in (("LineString", "선"),):
+                options = QgsVectorLayer.LayerOptions()
+                options.skipCrsValidation = True
                 layer = QgsVectorLayer(f"{path}|layername=entities|geometrytype={geometry_type}",
-                                       f"{entry.get('name', item['num'])} {suffix}", "ogr")
+                                       f"{entry.get('name', item['num'])} {suffix}", "ogr", options)
                 if not layer.isValid():
                     continue
                 layer.setCrs(crs)
