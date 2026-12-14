@@ -171,9 +171,32 @@ def _download_update(iface, url, latest):
     return reply
 
 
-def _ask_update(iface, installed, latest, url):
-    answer = QMessageBox.question(
-        iface.mainWindow(), LOG_TAG,
+def _question_over(anchor, parent, title, text, buttons, default):
+    try:
+        visible = anchor is not None and anchor.isVisible()
+    except RuntimeError:
+        visible = False
+    if not visible:
+        return QMessageBox.question(parent, title, text, buttons, default)
+    box = QMessageBox(QMessageBox.Icon.Question, title, text, buttons, parent)
+    box.setDefaultButton(default)
+    box.adjustSize()
+    center = anchor.mapToGlobal(anchor.rect().center())
+    top = anchor.mapToGlobal(anchor.rect().topLeft()).y()
+    size = box.sizeHint()
+    x = center.x() - size.width() // 2
+    y = top + anchor.height() // 3 - size.height() // 2
+    screen = anchor.screen().availableGeometry() if anchor.screen() else None
+    if screen is not None:
+        x = max(screen.left(), min(x, screen.right() - size.width()))
+        y = max(screen.top(), min(y, screen.bottom() - size.height()))
+    box.move(x, y)
+    return box.exec()
+
+
+def _ask_update(iface, installed, latest, url, anchor=None):
+    answer = _question_over(
+        anchor, iface.mainWindow(), LOG_TAG,
         f"{LOG_TAG} 새 버전 {latest} 이(가) 있습니다 (현재 {installed}).\n\n"
         "지금 업데이트할까요? (QGIS 를 다시 켤 필요 없습니다)",
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -188,18 +211,18 @@ def _ask_update(iface, installed, latest, url):
     return _download_update(iface, url, latest)
 
 
-def handle_repository_xml(iface, installed, xml_bytes, manual=False):
+def handle_repository_xml(iface, installed, xml_bytes, manual=False, anchor=None):
     latest, url = _latest_info(xml_bytes)
     if latest and _version_tuple(latest) > _version_tuple(installed):
         if manual or latest not in _declined_versions:
-            return _ask_update(iface, installed, latest, url)
+            return _ask_update(iface, installed, latest, url, anchor)
         return None
     if manual:
         _inform(iface, f"최신 버전입니다. (현재 {installed}, 최신 {latest or '확인 불가'})")
     return None
 
 
-def check_for_update(iface, plugin_dir, manual=False):
+def check_for_update(iface, plugin_dir, manual=False, anchor=None):
     folder = os.path.basename(os.path.normpath(plugin_dir))
     if folder != PLUGIN_FOLDER:
         if manual:
@@ -228,7 +251,7 @@ def check_for_update(iface, plugin_dir, manual=False):
                 return
             xml_bytes = bytes(reply.readAll())
             QTimer.singleShot(0, lambda: holder.update(
-                download=handle_repository_xml(iface, installed, xml_bytes, manual)))
+                download=handle_repository_xml(iface, installed, xml_bytes, manual, anchor)))
         except Exception as error:
             QgsMessageLog.logMessage(f"업데이트 확인 중 오류: {error}", LOG_TAG, Qgis.MessageLevel.Warning)
         finally:

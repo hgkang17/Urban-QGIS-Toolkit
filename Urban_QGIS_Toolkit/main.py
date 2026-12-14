@@ -314,7 +314,8 @@ class GuiDockWidget(QDockWidget):
         self.label_plugin_version.setText(f"현재 버전  {installed_version(cmd_folder)}")
         self.update_manual_reply = None
         self.btn_check_update.clicked.connect(
-            lambda: setattr(self, "update_manual_reply", check_for_update(self.iface, cmd_folder, manual=True)))
+            lambda: setattr(self, "update_manual_reply",
+                            check_for_update(self.iface, cmd_folder, manual=True, anchor=self)))
         self.log_stream = LogStream()
         self.log_stream.textWritten.connect(self._append_log_line)
         sys.stdout = self.log_stream
@@ -671,13 +672,6 @@ class kAutoLoaderPlugin:
         self.action = QAction(QIcon(icon), '자동화', self.iface.mainWindow())
         self.iface.addToolBarIcon(self.action)
         self.action.triggered.connect(self.run)
-        if self.iface.mainWindow().isVisible():
-            self._start_update_check()
-        else:
-            self.iface.initializationCompleted.connect(self._start_update_check)
-
-    def _start_update_check(self):
-        self.update_reply = check_for_update(self.iface, cmd_folder)
 
     def run(self):
         if self.pluginIsActive and self.dockwidget is not None:
@@ -690,7 +684,6 @@ class kAutoLoaderPlugin:
 
         if not self.pluginIsActive:
             self.pluginIsActive = True
-            self.update_reply = check_for_update(self.iface, cmd_folder)
 
             if self.dockwidget is None:
                 self.dockwidget = GuiDockWidget(self.iface, self.iface.mainWindow())
@@ -698,6 +691,7 @@ class kAutoLoaderPlugin:
                 self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.dockwidget)
 
             self.dockwidget.show()
+            self.update_reply = check_for_update(self.iface, cmd_folder, anchor=self.dockwidget)
 
             self.dockwidget.closingPlugin.connect(self.onClosePlugin)
 
@@ -708,10 +702,6 @@ class kAutoLoaderPlugin:
     def unload(self):
         self.iface.removeToolBarIcon(self.action)
         del self.action
-        try:
-            self.iface.initializationCompleted.disconnect(self._start_update_check)
-        except (TypeError, RuntimeError):
-            pass
 
         if hasattr(self, 'dockwidget') and self.dockwidget:
             try:
