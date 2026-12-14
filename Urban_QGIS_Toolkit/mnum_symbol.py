@@ -56,16 +56,45 @@ OUTLINE_ONLY_COLORS = {
 OUTLINE_ONLY_PREFIXES = ("UIA", "UIB")
 
 
+def _is_utf8_shapefile(layer):
+    import struct
+
+    path = layer.source().split("|")[0]
+    if not path.lower().endswith(".shp"):
+        return False
+    base = os.path.splitext(path)[0]
+    try:
+        with open(base + ".cpg", encoding="ascii", errors="ignore") as handle:
+            cpg = handle.read().strip().upper()
+    except OSError:
+        return False
+    if cpg not in ("UTF-8", "UTF8"):
+        return False
+    try:
+        with open(base + ".dbf", "rb") as handle:
+            header = handle.read(32)
+            records, header_length, record_length = struct.unpack("<IHH", header[4:12])
+            handle.seek(header_length)
+            data = handle.read(record_length * min(records, 2000))
+        data.decode("utf-8")
+        return True
+    except (OSError, struct.error, UnicodeDecodeError):
+        return False
+
+
 def _apply_source_encoding(layer):
     provider = layer.dataProvider()
     if provider is None or not hasattr(provider, "setEncoding"):
-        return False
+        return None
+
+    if _is_utf8_shapefile(layer):
+        return "UTF-8"
 
     provider.setEncoding(SOURCE_ENCODING)
     if hasattr(provider, "reloadData"):
         provider.reloadData()
     layer.updateFields()
-    return True
+    return SOURCE_ENCODING
 
 
 def _find_field_index_case_insensitive(layer, field_name):
@@ -100,8 +129,9 @@ def apply_mnum_symbol_to_layer(
 
     if layer.type() == layer.VectorLayer:
         try:
-            if _apply_source_encoding(layer):
-                message(f"[{layer.name()}] 원본 인코딩: {SOURCE_ENCODING}")
+            encoding = _apply_source_encoding(layer)
+            if encoding:
+                message(f"[{layer.name()}] 원본 인코딩: {encoding}")
             else:
                 message(f"[{layer.name()}] 데이터 공급자가 인코딩 변경을 지원하지 않습니다.")
         except Exception as encoding_error:

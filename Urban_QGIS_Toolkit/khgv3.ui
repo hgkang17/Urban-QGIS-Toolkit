@@ -10445,7 +10445,7 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
                    </layout>
                   </item>
                   <item>
-                   <layout class="QGridLayout" name="gridLayout_ecvam_buttons" columnstretch="1,1">
+                   <layout class="QGridLayout" name="gridLayout_ecvam_buttons" columnstretch="1">
                     <property name="horizontalSpacing">
                      <number>6</number>
                     </property>
@@ -10465,26 +10465,6 @@ QLabel[k_role="sub"], QCheckBox[k_role="sub"] { color: rgb(120, 128, 142); font-
            </property>
            <property name="k_role" stdset="0">
             <string>primary</string>
-           </property>
-          </widget>
-                    </item>
-                    <item row="0" column="1">
-                     <widget class="QPushButton" name="btn_ecvam_site">
-           <property name="minimumSize">
-            <size>
-             <width>0</width>
-             <height>40</height>
-            </size>
-           </property>
-           <property name="toolTip">
-            <string>국토환경성평가지도 누리집의 평가 방법·등급 설명 쪽을 엽니다.</string>
-           </property>
-           <property name="text">
-            <string>등급 설명
-(누리집)</string>
-           </property>
-           <property name="k_role" stdset="0">
-            <string>secondary</string>
            </property>
           </widget>
                     </item>

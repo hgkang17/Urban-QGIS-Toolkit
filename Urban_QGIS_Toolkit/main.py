@@ -671,6 +671,12 @@ class kAutoLoaderPlugin:
         self.action = QAction(QIcon(icon), '자동화', self.iface.mainWindow())
         self.iface.addToolBarIcon(self.action)
         self.action.triggered.connect(self.run)
+        if self.iface.mainWindow().isVisible():
+            self._start_update_check()
+        else:
+            self.iface.initializationCompleted.connect(self._start_update_check)
+
+    def _start_update_check(self):
         self.update_reply = check_for_update(self.iface, cmd_folder)
 
     def run(self):
@@ -702,6 +708,10 @@ class kAutoLoaderPlugin:
     def unload(self):
         self.iface.removeToolBarIcon(self.action)
         del self.action
+        try:
+            self.iface.initializationCompleted.disconnect(self._start_update_check)
+        except (TypeError, RuntimeError):
+            pass
 
         if hasattr(self, 'dockwidget') and self.dockwidget:
             try:

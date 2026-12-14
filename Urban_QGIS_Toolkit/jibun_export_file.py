@@ -443,9 +443,8 @@ class JibunExportTabController(QtCore.QObject):
         if not province or not district:
             return None
         _display, folder_names, _theme_tokens, cadastral_tokens, _key = province
-        folder = theme_module.resolve_province_folder(
-            self._download_root(), folder_names, create=create,
-            suffix=theme_module.CADASTRAL_FOLDER_SUFFIX,
+        folder = theme_module.resolve_cadastral_folder(
+            self._download_root(), folder_names, district, create=create,
         )
         regex = theme_module.cadastral_filename_regex(crs, cadastral_tokens, district)
         return {

@@ -1100,11 +1100,9 @@ class FarmForestController(QtCore.QObject):
         if not districts:
             self._notes.append((f"지목: {city} 연속지적도 파일 이름을 찾지 못했습니다", True))
             return []
-        folder = theme.resolve_province_folder(
-            self._effective_root(), folder_names, create=create, suffix=theme.CADASTRAL_FOLDER_SUFFIX,
-        )
         jobs = []
         for district in districts:
+            folder = theme.resolve_cadastral_folder(self._effective_root(), folder_names, district, create=create)
             regex = theme.cadastral_filename_regex(crs, cadastral_tokens, district)
             jobs.append({
                 "kind": "cadastral",

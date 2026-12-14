@@ -14,7 +14,6 @@ SETTINGS = "khg_plugin/"
 TMS_URL = "https://webgis.neins.go.kr/tms/{service}/{key}/{{z}}/{{x}}/{{y}}"
 ZOOM_MIN, ZOOM_MAX = 8, 19
 TOP_GROUP = "●국토환경성평가지도"
-GUIDE_URL = "https://ecvam.neins.go.kr/contents/contents02.do"
 CHECK_TILE = (13, 6986, 3180)
 
 LAYERS = (
@@ -221,8 +220,6 @@ class EcvamController:
         self.status = dock.label_ecvam_status
         self.add_button = dock.btn_ecvam_add
         dock.btn_ecvam_add.clicked.connect(self.add_layers)
-        dock.btn_ecvam_site.clicked.connect(
-            lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(GUIDE_URL)))
         self._bind_choices()
 
     def _bind_choices(self):

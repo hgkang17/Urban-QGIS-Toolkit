@@ -380,6 +380,30 @@ def resolve_province_folder(root, folder_names, create=True, suffix="연속주�
     return path
 
 
+def resolve_cadastral_folder(root, folder_names, district, create=True):
+    city = district.split(" ", 1)[0]
+    mark = re.compile("_" + re.escape(district.replace(" ", "_")) + r"(?=[_(.]|$)")
+
+    def has_district(folder):
+        try:
+            return any(mark.search(name) for name in os.listdir(folder))
+        except OSError:
+            return False
+
+    new_path = os.path.join(root, f"●{folder_names[0]} {city} {CADASTRAL_FOLDER_SUFFIX}")
+    for name in folder_names:
+        path = os.path.join(root, f"●{name} {city} {CADASTRAL_FOLDER_SUFFIX}")
+        if os.path.isdir(path):
+            new_path = path
+            break
+    old_path = resolve_province_folder(root, folder_names, create=False, suffix=CADASTRAL_FOLDER_SUFFIX)
+    if not has_district(new_path) and has_district(old_path):
+        return old_path
+    if create:
+        os.makedirs(new_path, exist_ok=True)
+    return new_path
+
+
 ALL_DISTRICTS = "시도 전체"
 DISTRICT_SUBFOLDER = "시군구"
 DISTRICT_CODE_FIELD = "COL_ADM_SE"
